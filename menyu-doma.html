@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Меню на 7 дней для домашней готовки «1000 ккал» — PP-TOMSK ДОМА</title>
+<meta name="description" content="Цифровое меню PP-TOMSK на 7 дней для самостоятельной готовки дома: 21 рецепт с граммовками и КБЖУ, список покупок и план готовки. Тариф «1000 ккал», PDF после оплаты.">
+<link rel="icon" type="image/png" sizes="48x48" href="https://pp-tomsk.ru/favicon-48.png">
+<link rel="stylesheet" href="fonts.css">
+<style>
+:root{
+  --green-500:#62b836;--green-400:#78d448;--green-300:#9be472;--green-600:#4d9a26;
+  --green-glow:rgba(114,210,65,.24);--green-tint-dark:rgba(114,210,65,.13);--green-tint-light:#e6f4de;
+  --bg-obsidian:#0b100e;--bg-dark:#101714;--bg-dark-2:#16201b;--bg-dark-card:#1b2721;--bg-dark-hover:#223129;
+  --border-dark:rgba(255,255,255,.09);--border-dark-strong:rgba(120,212,72,.36);
+  --bg-light:#f3f6f1;--bg-light-alt:#eaf0e7;--bg-white:#fff;--border-light:#dce5d8;
+  --text-on-dark:#f5f8f6;--text-on-dark-muted:#a3b3aa;--text-on-dark-subtle:#76887e;
+  --text-on-light:#111815;--text-on-light-muted:#4b5b52;
+  --font-display:'Unbounded',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --font-sans:'Manrope',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --radius-sm:12px;--radius-md:18px;--radius-lg:24px;--radius-xl:32px;--radius-pill:999px;
+  --shadow-card-light:0 12px 34px rgba(16,26,20,.06);--shadow-card-hover:0 20px 44px rgba(16,26,20,.12);
+  --shadow-dark:0 22px 54px rgba(0,0,0,.42);--container:1280px;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:88px;-webkit-text-size-adjust:100%}
+body{font-family:var(--font-sans);background:var(--bg-obsidian);color:var(--text-on-dark);line-height:1.55;font-size:16px;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+a{text-decoration:none;color:inherit}
+img{max-width:100%}
+.container{width:100%;max-width:var(--container);margin:0 auto;padding:0 24px}
+/* Promo bar */
+.promo-bar{background:linear-gradient(90deg,#14221a 0%,#1d3325 50%,#14221a 100%);border-bottom:1px solid rgba(120,212,72,.22);padding:9px 0;font-size:13.5px;color:#dce9e0}
+.promo-bar__inner{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;text-align:center}
+.promo-bar__badge{background:var(--green-500);color:#08110b;font-weight:800;font-size:11.5px;letter-spacing:.03em;text-transform:uppercase;padding:2px 9px;border-radius:var(--radius-pill)}
+.promo-bar__link{color:var(--green-300);font-weight:700}
+/* Header — как на главной */
+.site-header{position:sticky;top:0;z-index:100;background:rgba(11,16,14,.86);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--border-dark)}
+.header-inner{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:76px}
+.brand{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.brand__logo{width:46px;height:46px;border-radius:50%;object-fit:cover;border:2px solid rgba(120,212,72,.55);box-shadow:0 0 18px rgba(98,184,54,.28)}
+.brand__text{display:flex;flex-direction:column;gap:2px}
+.brand__name{font-family:var(--font-display);font-weight:700;font-size:16.5px;letter-spacing:.02em;color:#fff;line-height:1.1}
+.brand__city{font-size:12px;font-weight:600;color:var(--green-300)}
+.main-nav{display:flex;align-items:center;gap:20px;flex-wrap:nowrap}
+.main-nav__link{font-size:14px;font-weight:600;color:var(--text-on-dark-muted);position:relative;white-space:nowrap;transition:color .2s}
+.main-nav__link:hover{color:#fff}
+.main-nav__link::after{content:'';position:absolute;left:0;bottom:-5px;width:0;height:2px;border-radius:2px;background:var(--green-400);transition:width .22s}
+.main-nav__link:hover::after{width:100%}
+.header-actions{display:flex;align-items:center;gap:16px;flex-shrink:0}
+.header-phone{display:flex;flex-direction:column;align-items:flex-end;line-height:1.2;white-space:nowrap}
+.header-phone__num{font-weight:800;font-size:15.5px;color:#fff}
+.header-phone__hint{font-size:12px;color:var(--text-on-dark-muted);display:flex;align-items:center;gap:6px}
+.online-dot{width:8px;height:8px;border-radius:50%;background:var(--green-400);display:inline-block;box-shadow:0 0 10px var(--green-400)}
+@media(max-width:1020px){.main-nav{display:none}}
+@media(max-width:640px){.header-phone{display:none}}
+/* Buttons — как на главной */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;font-weight:700;border-radius:var(--radius-pill);transition:transform .2s,box-shadow .2s,background .2s,border-color .2s;white-space:nowrap;cursor:pointer;border:none;font-family:inherit}
+.btn--primary{background:linear-gradient(135deg,var(--green-400) 0%,var(--green-500) 100%);color:#09130c;padding:13px 24px;font-size:15px;font-weight:800;box-shadow:0 8px 24px rgba(98,184,54,.34)}
+.btn--primary:hover{transform:translateY(-2px);box-shadow:0 12px 30px rgba(120,212,72,.48);background:linear-gradient(135deg,#86df57 0%,#68c13b 100%)}
+.btn--sm{padding:10px 20px;font-size:14px}
+.btn--lg{padding:16px 30px;font-size:16px}
+.btn--outline-dark{background:rgba(255,255,255,.05);color:#fff;border:1px solid rgba(255,255,255,.18);padding:15px 26px;font-size:15.5px}
+.btn--outline-dark:hover{background:rgba(255,255,255,.11);border-color:rgba(120,212,72,.5);transform:translateY(-2px)}
+.btn--dark-solid{background:#121a16;color:#fff;padding:14px 24px;font-size:15px;border:1px solid #223029}
+.btn--dark-solid:hover{background:var(--green-500);border-color:var(--green-500);color:#08120b;transform:translateY(-2px);box-shadow:0 10px 24px rgba(98,184,54,.28)}
+/* Hero — тёмный, как на главной */
+.hero{background:radial-gradient(900px 480px at 85% -10%,rgba(114,210,65,.16),transparent 60%),radial-gradient(700px 400px at 0% 110%,rgba(114,210,65,.08),transparent 55%),var(--bg-obsidian);padding:72px 0 84px}
+.hero__grid{display:grid;grid-template-columns:1.05fr .95fr;gap:44px;align-items:center}
+@media(max-width:900px){.hero__grid{grid-template-columns:1fr}}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;background:var(--green-tint-dark);border:1px solid rgba(120,212,72,.26);color:var(--green-300);font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:7px 14px;border-radius:var(--radius-pill);margin-bottom:20px}
+.hero__title{font-family:var(--font-display);font-size:clamp(28px,4.4vw,48px);line-height:1.16;font-weight:700;letter-spacing:-.015em;color:#fff;margin-bottom:18px}
+.hero__title-accent{color:var(--green-400)}
+.hero__desc{font-size:17.5px;line-height:1.6;color:var(--text-on-dark-muted);margin-bottom:26px;max-width:560px}
+.hero__photo{border-radius:var(--radius-xl);box-shadow:var(--shadow-dark);display:block;width:100%;object-fit:cover;border:1px solid var(--border-dark)}
+.hero__stats{display:flex;gap:26px;flex-wrap:wrap;margin-top:26px}
+.hero-stat__val{font-family:var(--font-display);font-size:21px;font-weight:700;color:#fff}
+.hero-stat__val span{color:var(--green-400);font-size:14px}
+.hero-stat__label{font-size:12.5px;color:var(--text-on-dark-subtle);margin-top:2px}
+/* Featured price card — как тариф-бестселлер */
+.price-card{background:linear-gradient(165deg,#16211c 0%,#0e1512 100%);color:#fff;border:2px solid var(--green-500);border-radius:var(--radius-xl);padding:26px 28px;box-shadow:0 22px 48px rgba(15,25,19,.24)}
+.price-card__row{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.price-old{color:var(--text-on-dark-subtle);text-decoration:line-through;font-size:19px;font-weight:700}
+.price-val{font-family:var(--font-display);font-size:38px;font-weight:700;color:var(--green-400)}
+.price-note{font-size:13.5px;color:var(--text-on-dark-muted);margin-bottom:18px;line-height:1.5}
+.price-card .btn{margin:0 10px 10px 0}
+/* Sections */
+.section-light{background:var(--bg-light);color:var(--text-on-light);padding:86px 0 92px}
+.section-dark{background:var(--bg-dark);padding:86px 0 92px}
+.section-head{text-align:center;max-width:720px;margin:0 auto 40px}
+.section-tag{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:6px 14px;border-radius:var(--radius-pill);margin-bottom:14px}
+.section-tag--light{background:var(--green-tint-light);color:#2f6b12}
+.section-tag--dark{background:var(--green-tint-dark);color:var(--green-300);border:1px solid rgba(120,212,72,.26)}
+.section-title{font-family:var(--font-display);font-size:clamp(26px,3vw,38px);line-height:1.18;font-weight:700;letter-spacing:-.015em;margin-bottom:12px}
+.section-title--light{color:var(--text-on-light)}
+.section-title--dark{color:#fff}
+.section-desc{font-size:16.5px;line-height:1.58}
+.section-desc--light{color:var(--text-on-light-muted)}
+.section-desc--dark{color:var(--text-on-dark-muted)}
+/* Cards — как тарифные */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+@media(max-width:900px){.cards{grid-template-columns:1fr}}
+.feature-card{background:var(--bg-white);border:1px solid var(--border-light);border-radius:var(--radius-xl);padding:28px;box-shadow:var(--shadow-card-light);transition:transform .25s,box-shadow .25s,border-color .25s}
+.feature-card:hover{transform:translateY(-6px);box-shadow:var(--shadow-card-hover);border-color:#b7c9b0}
+.feature-card .ico{font-size:30px;margin-bottom:10px}
+.feature-card b{display:block;font-size:17px;margin-bottom:6px;color:var(--text-on-light)}
+.feature-card p{color:var(--text-on-light-muted);font-size:14.5px;line-height:1.55}
+/* Table */
+.tablewrap{overflow-x:auto;border-radius:var(--radius-lg);box-shadow:var(--shadow-card-light);border:1px solid var(--border-light)}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:14px;min-width:640px}
+th{background:#121a16;color:#fff;text-align:left;padding:13px 14px;font-size:13px;letter-spacing:.03em}
+td{border:1px solid #e3ebdf;padding:11px 14px;vertical-align:top;color:var(--text-on-light)}
+tr:nth-child(even) td{background:#f7faf5}
+td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
+.kcal-note{font-size:13.5px;color:var(--text-on-light-muted);margin-top:14px;line-height:1.55}
+/* Steps */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+@media(max-width:900px){.steps{grid-template-columns:1fr}}
+.step-card{background:var(--bg-dark-card);border:1px solid var(--border-dark);border-radius:var(--radius-xl);padding:28px;transition:border-color .25s,transform .25s}
+.step-card:hover{border-color:var(--border-dark-strong);transform:translateY(-4px)}
+.step-card .n{font-family:var(--font-display);font-size:32px;font-weight:700;color:var(--green-400);margin-bottom:10px}
+.step-card b{display:block;color:#fff;font-size:17px;margin-bottom:6px}
+.step-card p{color:var(--text-on-dark-muted);font-size:14.5px}
+/* Gallery */
+.gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+@media(max-width:900px){.gallery{grid-template-columns:1fr}}
+.gallery figure{border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--border-light);box-shadow:var(--shadow-card-light);background:#fff}
+.gallery img{display:block;width:100%;height:210px;object-fit:cover}
+.gallery figcaption{padding:13px 16px;font-size:14px;font-weight:700;color:var(--text-on-light)}
+.gallery figcaption span{display:block;font-weight:600;color:var(--text-on-light-muted);font-size:12.5px;margin-top:2px}
+/* CTA + FAQ */
+.cta-banner{background:linear-gradient(165deg,#16211c 0%,#0e1512 100%);border:2px solid var(--green-500);border-radius:var(--radius-xl);padding:44px 36px;text-align:center;box-shadow:0 22px 48px rgba(15,25,19,.24)}
+.cta-banner h2{font-family:var(--font-display);color:#fff;font-size:clamp(24px,3vw,34px);margin-bottom:12px;line-height:1.2}
+.cta-banner p{color:var(--text-on-dark-muted);margin-bottom:22px}
+.cta-banner .btn{margin:0 6px 12px}
+.faq-item{background:var(--bg-white);border:1px solid var(--border-light);border-radius:var(--radius-md);padding:20px 22px;margin-bottom:12px;box-shadow:var(--shadow-card-light)}
+.faq-item b{display:block;margin-bottom:5px;color:#2f6b12}
+.faq-item p{color:var(--text-on-light-muted);font-size:14.5px}
+/* Footer */
+.contacts-section{background:var(--bg-obsidian);border-top:1px solid var(--border-dark);padding:52px 0 34px}
+.footer-grid{display:flex;gap:28px;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;margin-bottom:26px}
+.footer-brand{font-family:var(--font-display);font-weight:700;font-size:18px;color:#fff}
+.footer-text{color:var(--text-on-dark-muted);font-size:14px;line-height:1.6;max-width:520px}
+.footer-bottom{border-top:1px solid var(--border-dark);padding-top:18px;font-size:12.5px;color:var(--text-on-dark-subtle);line-height:1.6}
+.footer-bottom a{color:var(--green-300)}
+</style>
+</head>
+<body id="top">
+
+<div class="promo-bar"><div class="container promo-bar__inner">
+  <span class="promo-bar__badge">Новинка</span>
+  <span>PP-TOMSK ДОМА — меню на 7 дней для домашней готовки уже в продаже</span>
+  <a class="promo-bar__link" href="#buy">Купить за 490 ₽ →</a>
+</div></div>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a href="index.html" class="brand" aria-label="PP-TOMSK — На главную">
+      <img src="logo.webp" alt="Логотип PP-TOMSK" class="brand__logo" width="46" height="46">
+      <span class="brand__text"><span class="brand__name">PP-TOMSK</span><span class="brand__city">г. Томск</span></span>
+    </a>
+    <nav class="main-nav" aria-label="Основная навигация">
+      <a href="index.html#calculator" class="main-nav__link">Калькулятор КБЖУ</a>
+      <a href="index.html#tariffs" class="main-nav__link">Тарифы</a>
+      <a href="index.html#menu" class="main-nav__link">Меню</a>
+      <a href="menyu-doma.html" class="main-nav__link">Меню для дома</a>
+      <a href="index.html#delivery" class="main-nav__link">Доставка</a>
+      <a href="index.html#faq" class="main-nav__link">Вопросы</a>
+    </nav>
+    <div class="header-actions">
+      <a href="tel:+79234331183" class="header-phone">
+        <span class="header-phone__num">8-923-433-11-83</span>
+        <span class="header-phone__hint"><span class="online-dot"></span> Работаем 10:00–22:00</span>
+      </a>
+      <a href="#buy" class="btn btn--primary btn--sm">Купить меню</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- HERO -->
+  <section class="hero">
+    <div class="container hero__grid">
+      <div>
+        <span class="eyebrow"><span class="online-dot"></span> PP-TOMSK · Дома · PDF-сборник</span>
+        <h1 class="hero__title">Меню на 7 дней<br>для готовки <span class="hero__title-accent">дома</span></h1>
+        <p class="hero__desc">Тариф «1000 ккал»: 21 рецепт с точными граммовками и КБЖУ, общий список покупок и план готовки. Не нужно придумывать, что приготовить, — просто откройте PDF и готовьте.</p>
+        <div class="price-card" id="buy">
+          <div class="price-card__row"><span class="price-old">790 ₽</span><span class="price-val">490 ₽</span></div>
+          <p class="price-note">Стартовая цена. Один PDF-файл, остаётся у вас навсегда. Продукты в стоимость не входят — это сборник рецептов.</p>
+          <a class="btn btn--primary btn--lg" href="https://t.me/pp_tomsk_zakaz?text=%D0%A5%D0%BE%D1%87%D1%83%20%D0%BA%D1%83%D0%BF%D0%B8%D1%82%D1%8C%20%D0%BC%D0%B5%D0%BD%D1%8E%20PP-TOMSK%20%D0%94%D0%9E%D0%9C%D0%90%20%D0%BD%D0%B0%207%20%D0%B4%D0%BD%D0%B5%D0%B9%20%C2%AB1000%20%D0%BA%D0%BA%D0%B0%D0%BB%C2%BB%20%D0%B7%D0%B0%20490%20%E2%82%BD" target="_blank" rel="noopener noreferrer">Купить в Telegram</a>
+          <a class="btn btn--outline-dark" href="https://vk.me/pravilnoepitanietomsk" target="_blank" rel="noopener noreferrer">Купить ВКонтакте</a>
+        </div>
+        <div class="hero__stats">
+          <div><div class="hero-stat__val">21 <span>рецепт</span></div><div class="hero-stat__label">без повторов внутри недели</div></div>
+          <div><div class="hero-stat__val">15–45 <span>мин</span></div><div class="hero-stat__label">время готовки блюд</div></div>
+          <div><div class="hero-stat__val">PDF</div><div class="hero-stat__label">сразу после оплаты в чат</div></div>
+        </div>
+      </div>
+      <div><img class="hero__photo" src="menu-doma-cover.jpg" alt="Творожные вафли с клубникой — пример блюда из меню PP-TOMSK ДОМА"></div>
+    </div>
+  </section>
+
+  <!-- ЧТО ВНУТРИ -->
+  <section class="section-light">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag section-tag--light">Состав сборника</span>
+        <h2 class="section-title section-title--light">Что внутри PDF</h2>
+        <p class="section-desc section-desc--light">Не отдельные рецепты из интернета, а готовая система на неделю: что купить, сколько взять и как приготовить.</p>
+      </div>
+      <div class="cards">
+        <div class="feature-card"><div class="ico">🍳</div><b>21 рецепт</b><p>7 завтраков, 7 обедов и 7 ужинов — каждый на отдельной странице с фото и шагами.</p></div>
+        <div class="feature-card"><div class="ico">⚖️</div><b>Граммовки и КБЖУ</b><p>Ингредиенты в граммах на 1 порцию, выход блюда, калории, белки, жиры и углеводы.</p></div>
+        <div class="feature-card"><div class="ico">🛒</div><b>Список покупок</b><p>Всё на неделю по категориям с галочками и планом двух закупок — в начале и в середине недели.</p></div>
+        <div class="feature-card"><div class="ico">⏱</div><b>15–45 минут</b><p>Пошаговые рецепты для обычной домашней кухни: сковорода, духовка, кастрюля.</p></div>
+        <div class="feature-card"><div class="ico">🔁</div><b>Замены продуктов</b><p>Что делать, если в магазине нет кеты, булгура или птитима, — простые альтернативы.</p></div>
+        <div class="feature-card"><div class="ico">📋</div><b>План готовки</b><p>Заготовки и приёмы, чтобы в будни тратить на готовку меньше времени.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- НЕДЕЛЯ -->
+  <section class="section-light" style="padding-top:0">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag section-tag--light">Пример недели</span>
+        <h2 class="section-title section-title--light">7 дней · тариф «1000 ккал»</h2>
+      </div>
+      <div class="tablewrap"><table>
+        <tr><th>День</th><th>Завтрак</th><th>Обед</th><th>Ужин</th><th>Ккал</th></tr>
+        <tr><td class="day">Пн</td><td>Творожные вафли с клубникой</td><td>Куриные тефтели со спагетти</td><td>Куриный шницель с птитим</td><td><b>992</b></td></tr>
+        <tr><td class="day">Вт</td><td>Ленивые пирожки с яйцом</td><td>Кета с лечо</td><td>Люля из телятины с овощами</td><td><b>960</b></td></tr>
+        <tr><td class="day">Ср</td><td>Рисовая каша с грушей</td><td>Плов из булгура</td><td>Тортилья с курицей и сыром</td><td><b>935</b></td></tr>
+        <tr><td class="day">Чт</td><td>Омлет с помидором и курицей</td><td>Куриная котлета с гороховым пюре</td><td>Рыбная котлета с пюре из капусты</td><td><b>929</b></td></tr>
+        <tr><td class="day">Пт</td><td>Кексы с изюмом и курагой</td><td>Гуляш из говядины с гречкой</td><td>Запеканка с курицей</td><td><b>966</b></td></tr>
+        <tr><td class="day">Сб</td><td>Овсяноблин с курицей</td><td>Минтай с рисом в сливочном соусе</td><td>Курица с грибами и пенне</td><td><b>957</b></td></tr>
+        <tr><td class="day">Вс</td><td>Яичный скрэмбл</td><td>Жаркое с курицей</td><td>ПП-пицца</td><td><b>891</b></td></tr>
+      </table></div>
+      <p class="kcal-note">«1000 ккал» — лёгкий базовый тариф из 3 приёмов пищи (около 900–1000 ккал в день). При высокой активности или голоде добавьте перекус под свою норму — подсказки есть в PDF. Меню не является индивидуальной диетой.</p>
+
+      <div class="gallery" style="margin-top:30px">
+        <figure><img src="menu-doma-cover.jpg" alt="Творожные вафли с клубникой"><figcaption>Творожные вафли с клубникой<span>Завтрак понедельника · 330 ккал</span></figcaption></figure>
+        <figure><img src="menu-doma-fish.jpg" alt="Кета с лечо"><figcaption>Кета с лечо<span>Обед вторника · 327 ккал</span></figcaption></figure>
+        <figure><img src="menu-doma-pizza.jpg" alt="ПП-пицца"><figcaption>ПП-пицца<span>Ужин воскресенья · 306 ккал</span></figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- КАК КУПИТЬ -->
+  <section class="section-dark">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag section-tag--dark">Покупка за 2 минуты</span>
+        <h2 class="section-title section-title--dark">Как купить и получить PDF</h2>
+        <p class="section-desc section-desc--dark">Одинаковая схема на сайте и в любом мессенджере: написали → оплатили → получили файл в тот же чат.</p>
+      </div>
+      <div class="steps">
+        <div class="step-card"><div class="n">1</div><b>Напишите нам</b><p>В Telegram или ВКонтакте: «Хочу меню на 7 дней». Кнопки — выше и ниже на этой странице.</p></div>
+        <div class="step-card"><div class="n">2</div><b>Оплатите</b><p>Пришлём реквизиты в переписке и оформим чек самозанятого после оплаты.</p></div>
+        <div class="step-card"><div class="n">3</div><b>Получите PDF</b><p>Отправим готовый файл в тот же чат — можно закупаться и готовить в тот же день.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA + FAQ -->
+  <section class="section-light">
+    <div class="container">
+      <div class="cta-banner">
+        <h2>Неделю не думать, что готовить</h2>
+        <p>Меню на 7 дней «1000 ккал» — 490 ₽ вместо 790 ₽ на старте продаж.</p>
+        <a class="btn btn--primary btn--lg" href="https://t.me/pp_tomsk_zakaz?text=%D0%A5%D0%BE%D1%87%D1%83%20%D0%BA%D1%83%D0%BF%D0%B8%D1%82%D1%8C%20%D0%BC%D0%B5%D0%BD%D1%8E%20PP-TOMSK%20%D0%94%D0%9E%D0%9C%D0%90%20%D0%BD%D0%B0%207%20%D0%B4%D0%BD%D0%B5%D0%B9%20%C2%AB1000%20%D0%BA%D0%BA%D0%B0%D0%BB%C2%BB%20%D0%B7%D0%B0%20490%20%E2%82%BD" target="_blank" rel="noopener noreferrer">Купить в Telegram</a>
+        <a class="btn btn--outline-dark" href="https://vk.me/pravilnoepitanietomsk" target="_blank" rel="noopener noreferrer">Купить ВКонтакте</a>
+        <p style="margin-bottom:0">Или позвоните: <a href="tel:+79234331183" style="color:var(--green-300);font-weight:800">8-923-433-11-83</a> — подскажем, как оплатить и получить файл.</p>
+      </div>
+
+      <div style="max-width:820px;margin:44px auto 0">
+        <div class="faq-item"><b>Это готовые блюда с доставкой?</b><p>Нет. Это цифровой сборник рецептов: вы покупаете продукты и готовите сами. Если готовить некогда, закажите готовые рационы PP-TOMSK с доставкой по Томску.</p></div>
+        <div class="faq-item"><b>Когда я получу меню?</b><p>Сразу после оплаты отправим PDF в тот мессенджер, где вы писали.</p></div>
+        <div class="faq-item"><b>На сколько человек рассчитано меню?</b><p>На одного взрослого. Для двоих умножайте граммовки и список покупок на 2.</p></div>
+        <div class="faq-item"><b>Подойдёт ли меню именно мне?</b><p>Это общий сборник для взрослых, а не индивидуальная диета. При заболеваниях и ограничениях посоветуйтесь с врачом.</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="contacts-section" id="contacts">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <div class="footer-brand">PP-TOMSK</div>
+        <p class="footer-text" style="margin-top:10px">Доставка правильного питания и меню для домашней готовки в г. Томске. Производство: пер. Луговой, 16. Приём заказов ежедневно с 10:00 до 22:00.</p>
+      </div>
+      <div>
+        <a class="btn btn--outline-dark" href="tel:+79234331183" style="margin-bottom:10px">📞 8-923-433-11-83</a><br>
+        <a class="btn btn--primary" href="https://t.me/pp_tomsk_zakaz" target="_blank" rel="noopener noreferrer">Написать в Telegram</a>
+      </div>
+    </div>
+    <div class="footer-bottom">PP-TOMSK · г. Томск · <a href="index.html">Главная страница</a> · <a href="privacy.html">Политика конфиденциальности</a> · Цены на странице актуальны на момент публикации, уточняйте в переписке перед оплатой.</div>
+  </div>
+</footer>
+</body>
+</html>
