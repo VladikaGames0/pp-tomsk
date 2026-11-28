@@ -3627,8 +3627,7 @@ html, body {
           <h2 style="font-size:32px;line-height:1.15;margin:14px 0 10px;color:#fff;">Меню на 7 дней — теперь можно купить в PDF</h2>
           <p style="opacity:.92;margin-bottom:18px;">Тариф «1000 ккал»: 21 рецепт с граммовками и КБЖУ, список покупок и план готовки. Оплатили в мессенджере — прислали готовый PDF.</p>
           <p style="margin-bottom:18px;"><s style="opacity:.6;">790 ₽</s> <strong style="font-size:30px;color:#9be15d;">490 ₽</strong></p>
-          <a href="menyu-doma.html" class="btn btn--primary">Смотреть меню для дома</a>
-          <button type="button" class="btn btn--outline-dark" data-open-order data-order-product="menyu-doma" style="margin-left:10px;">Купить через форму</button>
+          <a href="#quickLeadForm" class="btn btn--primary" id="bannerMenuBuyBtn">Купить меню</a>
         </div>
       </div>
     </section>
@@ -5656,6 +5655,15 @@ html, body {
         if (q) q.value = 'Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽';
       }
     } catch (e) {}
+
+    // 4b. Баннер «PP-TOMSK ДОМА» на главной: кнопка «Купить меню» ведёт вниз к форме с уже выбранным PDF-меню
+    const bannerMenuBuyBtn = document.getElementById('bannerMenuBuyBtn');
+    if (bannerMenuBuyBtn) {
+      bannerMenuBuyBtn.addEventListener('click', () => {
+        const q = document.getElementById('qlTariff');
+        if (q) q.value = 'Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽';
+      });
+    }
 
     // 4. Bottom Quick Lead Form
     const qlForm = document.getElementById('quickLeadForm');
