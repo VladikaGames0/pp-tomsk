@@ -83,6 +83,20 @@ img{max-width:100%}
 .price-val{font-family:var(--font-display);font-size:38px;font-weight:700;color:var(--green-400)}
 .price-note{font-size:13.5px;color:var(--text-on-dark-muted);margin-bottom:18px;line-height:1.5}
 .price-card .btn{margin:0 10px 10px 0}
+/* Форма лида — как на главной */
+.quick-lead-card{background:linear-gradient(145deg,#132119 0%,#0e1812 100%);border:1.5px solid rgba(120,212,72,.38);border-radius:var(--radius-xl);padding:30px 32px;margin:28px 0 34px;position:relative}
+.quick-lead-grid{display:grid;grid-template-columns:1fr 1fr 1.1fr 1fr auto;gap:14px;align-items:end}
+.ql-field label{display:block;font-size:12.5px;font-weight:700;color:#b8cec0;margin-bottom:6px}
+.ql-field input,.ql-field select{width:100%;padding:13px 15px;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:rgba(7,13,10,.78);color:#fff;font-family:inherit;font-size:14.5px;outline:none}
+.ql-field input:focus,.ql-field select:focus{border-color:var(--green-400)}
+.ql-status{margin-top:18px;padding:15px 18px;border-radius:16px;font-size:14.5px;line-height:1.5}
+.ql-status--success{background:rgba(120,212,72,.14);border:1px solid rgba(120,212,72,.5);color:#e9f9df}
+.ql-status a{color:var(--green-300);font-weight:700;text-decoration:underline}
+.consent-check{display:inline-flex;align-items:flex-start;gap:10px;margin-top:12px;font-size:12.5px;line-height:1.45;color:rgba(226,238,229,.78);cursor:pointer;user-select:none}
+.consent-check input[type="checkbox"]{width:18px;height:18px;margin-top:1px;flex-shrink:0;accent-color:#62b836;cursor:pointer}
+.consent-check a{color:#8ce561;text-decoration:underline;text-underline-offset:2px}
+@media(max-width:1140px){.quick-lead-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:680px){.quick-lead-grid{grid-template-columns:1fr}.quick-lead-card{padding:24px 20px}}
 /* Sections */
 .section-light{background:var(--bg-light);color:var(--text-on-light);padding:86px 0 92px}
 .section-dark{background:var(--bg-dark);padding:86px 0 92px}
@@ -169,7 +183,7 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
 <div class="promo-bar"><div class="container promo-bar__inner">
   <span class="promo-bar__badge">Новинка</span>
   <span>PP-TOMSK ДОМА — меню на 7 дней для домашней готовки уже в продаже</span>
-  <a class="promo-bar__link" href="#buy">Купить за 490 ₽ →</a>
+  <a class="promo-bar__link" href="#buy-ways">Купить за 490 ₽ →</a>
 </div></div>
 
 <header class="site-header">
@@ -192,7 +206,7 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
         <span class="header-phone__num">8-923-433-11-83</span>
         <span class="header-phone__hint"><span class="online-dot"></span> Работаем 10:00–22:00</span>
       </a>
-      <a href="#buy" class="btn btn--primary btn--sm">Купить меню</a>
+      <a href="#buy-ways" class="btn btn--primary btn--sm">Купить меню</a>
     </div>
   </div>
 </header>
@@ -247,10 +261,48 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
           <div><div class="social-card__name">ВКонтакте</div><div class="social-card__handle">vk.ru/pravilnoepitanietomsk · сообщество</div></div>
         </a>
       </div>
-      <div style="text-align:center;margin:6px 0 34px">
-        <a class="btn btn--primary btn--lg" href="index.html?order=menyu-doma#quickLeadForm">📝 Оставить заявку в форме</a>
-        <p style="color:#9fb3a8;font-size:13.5px;margin:12px 0 0">Оставьте имя и контакт в форме на главной — сами напишем вам в удобный мессенджер и пришлём реквизиты.</p>
-      </div>
+      <form class="quick-lead-card" id="menuLeadForm">
+        <input type="text" id="mdWebsite" name="website" tabindex="-1" autocomplete="off" style="position:absolute; left:-9999px; opacity:0; pointer-events:none;" aria-hidden="true" />
+        <div class="quick-lead-grid">
+          <div class="ql-field">
+            <label for="mdName">Ваше имя</label>
+            <input type="text" id="mdName" placeholder="Например, Анна" maxlength="80" required />
+          </div>
+          <div class="ql-field">
+            <label for="mdPhone">Телефон или @ник</label>
+            <input type="text" id="mdPhone" placeholder="+7 (999) 000-00-00 или @ник" maxlength="80" required />
+          </div>
+          <div class="ql-field">
+            <label for="mdTariff">Что вас интересует</label>
+            <select id="mdTariff">
+              <option value="Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽" selected>🏠 Меню для дома PDF (7 дней, 1000 ккал) — 490 ₽</option>
+              <option value="Пробный заказ на 1–2 дня">Пробный заказ на 1–2 дня</option>
+              <option value="Помогите подобрать калорийность">Помогите подобрать КБЖУ</option>
+              <option value="Balance 1500 ккал (Хит, 5 блюд)">Баланс (Balance) · 1500 ккал ★ Хит</option>
+              <option value="Light 1000 ккал (3 блюда)">Лёгкий (Light) · 1000 ккал (от 900 ₽)</option>
+              <option value="Slim 1300 ккал (4 блюда)">Стройность (Slim) · 1300 ккал (от 1 035 ₽)</option>
+              <option value="Fit 2000 ккал (5 блюд)">Фитнес (Fit) · 2000 ккал (от 1 395 ₽)</option>
+              <option value="Power 2500 ккал (5 блюд)">Сила (Power) · 2500 ккал (от 1 575 ₽)</option>
+            </select>
+          </div>
+          <div class="ql-field">
+            <label for="mdChannel">Где вам написать?</label>
+            <select id="mdChannel">
+              <option value="tg" selected>Написать в Telegram</option>
+              <option value="call">Позвонить по телефону</option>
+              <option value="max">Написать в MAX</option>
+            </select>
+          </div>
+          <div>
+            <button type="submit" class="btn btn--primary btn--lg" id="mdSubmitBtn" style="width:100%; white-space:nowrap;">Жду сообщения →</button>
+          </div>
+        </div>
+        <div class="ql-status" id="mdStatus" role="status" aria-live="polite" style="display:none;"></div>
+        <label class="consent-check" for="mdConsent">
+          <input type="checkbox" id="mdConsent" required />
+          <span>Я даю <a href="/consent.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a> в соответствии с <a href="/privacy.html" target="_blank" rel="noopener">Политикой конфиденциальности</a> (без рекламных рассылок).</span>
+        </label>
+      </form>
     </div>
   </section>
 
@@ -309,7 +361,7 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
         <p class="section-desc section-desc--dark">Одинаковая схема на сайте и в любом мессенджере: написали → оплатили → получили файл в тот же чат.</p>
       </div>
       <div class="steps">
-        <div class="step-card"><div class="n">1</div><b>Напишите нам</b><p>Нажмите «Купить меню» и выберите удобный способ связи ниже: мессенджер, звонок или заявку в форме.</p></div>
+        <div class="step-card"><div class="n">1</div><b>Напишите нам</b><p>Нажмите «Купить меню» — ниже все способы связи.</p></div>
         <div class="step-card"><div class="n">2</div><b>Оплатите</b><p>Пришлём реквизиты в переписке и оформим чек самозанятого после оплаты.</p></div>
         <div class="step-card"><div class="n">3</div><b>Получите PDF</b><p>Отправим готовый файл в тот же чат — можно закупаться и готовить в тот же день.</p></div>
       </div>
@@ -351,8 +403,7 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
         <div class="phone-hero-card__sub">Также можно писать по этому номеру (8-923-433-11-83) в мессенджеры</div>
       </div>
       <div class="phone-hero-card__btns">
-        <a href="index.html#quickLeadForm" class="btn btn--outline-dark">Оставить заявку на главной</a>
-        <a href="#buy" class="btn btn--primary btn--lg">Купить меню для дома</a>
+        <a href="#buy-ways" class="btn btn--primary btn--lg">Купить меню для дома</a>
       </div>
     </div>
 
@@ -375,7 +426,7 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
       </a>
     </div>
 
-    <p class="contacts-address">PP-TOMSK · г. Томск, производство: пер. Луговой, 16 · Ежедневно с 10:00 до 22:00 · <a href="index.html#contacts" style="color:var(--green-300);font-weight:700">Форма быстрой заявки — на главной странице</a></p>
+    <p class="contacts-address">PP-TOMSK · г. Томск, производство: пер. Луговой, 16 · Ежедневно с 10:00 до 22:00</p>
 
     <div class="footer-bottom">
       <div>© 2026 <strong>PP-TOMSK</strong> — Доставка правильного питания по г. Томску.</div>
@@ -386,5 +437,81 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
     </div>
   </div>
 </footer>
+<script>
+(function () {
+  var LEAD_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbxH05z2_imTDdTbNwMJm6-RKiT6XYqlws9xHPK9UGpVHzLpC8CLnwFTCLbi3lF0G01o/exec';
+  var form = document.getElementById('menuLeadForm');
+  if (!form) return;
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var nameEl = document.getElementById('mdName');
+    var phoneEl = document.getElementById('mdPhone');
+    var channelEl = document.getElementById('mdChannel');
+    var tariffEl = document.getElementById('mdTariff');
+    var consentEl = document.getElementById('mdConsent');
+    var websiteEl = document.getElementById('mdWebsite');
+    var submitBtn = document.getElementById('mdSubmitBtn');
+    var statusBox = document.getElementById('mdStatus');
+    var name = (nameEl.value || '').trim();
+    var phone = (phoneEl.value || '').trim();
+    var channel = channelEl.value || 'tg';
+    if (!name || !phone) return;
+    if (consentEl && !consentEl.checked) { consentEl.focus(); return; }
+    var channelLabels = { tg: 'Telegram', call: 'по телефону', max: 'MAX' };
+    var channelLabel = channelLabels[channel] || 'мессенджер';
+    var fullTariff = tariffEl.value || 'Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽';
+    if (channel === 'call' && !fullTariff.includes('Связь:')) fullTariff += ' • Связь: Позвонить';
+    var payload = JSON.stringify({
+      name: name,
+      phone: phone,
+      tariff: fullTariff,
+      channel: channel === 'call' ? 'Звонок' : channel,
+      source: 'Страница «Меню для дома» (menyu-doma.html)',
+      calc: '',
+      website: websiteEl ? websiteEl.value : ''
+    });
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Отправляем…';
+    statusBox.style.display = 'none';
+    try {
+      var resp = await fetch(LEAD_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: payload
+      });
+      var data = null;
+      try { data = await resp.json(); } catch (_) {}
+      if (!resp.ok || (data && data.ok === false)) throw new Error((data && data.error) || 'HTTP ' + resp.status);
+      statusBox.className = 'ql-status ql-status--success';
+      statusBox.style.display = 'block';
+      statusBox.innerHTML = '';
+      var strongEl = document.createElement('strong');
+      strongEl.textContent = '✅ Спасибо, ' + name + '! Заявка передана менеджеру PP-TOMSK.';
+      var spanEl = document.createElement('div');
+      spanEl.style.marginTop = '4px';
+      spanEl.textContent = channel === 'call'
+        ? 'Перезвоним вам по номеру ' + phone + ' в течение 5–10 минут (10:00–22:00).'
+        : 'Напишем вам в ' + channelLabel + ' (' + phone + ') в течение 5 минут (10:00–22:00).';
+      statusBox.appendChild(strongEl);
+      statusBox.appendChild(spanEl);
+      nameEl.value = '';
+      phoneEl.value = '';
+      if (consentEl) consentEl.checked = false;
+      setTimeout(function () { submitBtn.disabled = false; submitBtn.textContent = 'Жду сообщения →'; }, 4000);
+    } catch (err) {
+      try {
+        await fetch(LEAD_WEBHOOK_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload });
+      } catch (_) {}
+      var fallbackMsg = 'Здравствуйте! Меня зовут ' + name + ', контакт: ' + phone + '. Интересует: ' + fullTariff + '.';
+      var tgHref = 'https://t.me/pp_tomsk_zakaz?text=' + encodeURIComponent(fallbackMsg);
+      statusBox.className = 'ql-status ql-status--success';
+      statusBox.style.display = 'block';
+      statusBox.innerHTML = '✅ Заявка отправлена! Хотите написать первыми прямо сейчас — <a href="' + tgHref + '" target="_blank" rel="noopener noreferrer">открыть @pp_tomsk_zakaz →</a>';
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Жду сообщения →';
+    }
+  });
+})();
+</script>
 </body>
 </html>
