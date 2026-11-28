@@ -12,6 +12,7 @@
       <category id="1">Пробные рационы питания</category>
       <category id="2">Дневные рационы с расчётом КБЖУ</category>
       <category id="3">Курсы питания на 14 дней</category>
+      <category id="4">Меню для домашней готовки (PDF)</category>
     </categories>
     <delivery-options>
       <option cost="0" days="1" order-before="17"/>
@@ -203,6 +204,26 @@
         <param name="Количество блюд в день">5</param>
         <param name="Стоимость одного дня в курсе">1215 ₽</param>
         <param name="Город доставки">Томск</param>
+      </offer>
+      <offer id="ppdoma7pdf" available="true">
+        <name>Меню на 7 дней для готовки дома «1000 ккал» PP-TOMSK Дома (PDF, 21 рецепт)</name>
+        <vendor>PP-TOMSK</vendor>
+        <vendorCode>PPDOMA7</vendorCode>
+        <url>https://pp-tomsk.ru/menyu-doma.html?utm_source=yandex_yml&amp;utm_medium=organic_feed&amp;utm_campaign=menyu_doma_pdf</url>
+        <price>490</price>
+        <currencyId>RUB</currencyId>
+        <categoryId>4</categoryId>
+        <picture>https://pp-tomsk.ru/menu-doma-cover.jpg</picture>
+        <store>false</store>
+        <pickup>false</pickup>
+        <delivery>false</delivery>
+        <shortDescription>Цифровой сборник на 7 дней: 21 рецепт с точными граммовками и КБЖУ, общий список покупок и план готовки. PDF отправляем в мессенджер сразу после оплаты.</shortDescription>
+        <description>PP-TOMSK Дома — тариф «1000 ккал» для самостоятельной готовки: 7 завтраков, 7 обедов и 7 ужинов без повторов внутри недели, калорийность дней по расчёту сборника 891–992 ккал. В PDF: рецепты по шагам с фото, граммовки на 1 порцию, выход и КБЖУ каждого блюда, список покупок на неделю и план готовки на 15–45 минут в день. Продукты в стоимость не входят.</description>
+        <sales_notes>PDF после оплаты в Telegram, MAX или ВКонтакте. Не является индивидуальной диетой.</sales_notes>
+        <country_of_origin>Россия</country_of_origin>
+        <param name="Калорийность">891–992 ккал в день</param>
+        <param name="Количество рецептов">21</param>
+        <param name="Формат">PDF</param>
       </offer>
     </offers>
   </shop>
