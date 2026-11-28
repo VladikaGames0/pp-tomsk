@@ -3628,6 +3628,7 @@ html, body {
           <p style="opacity:.92;margin-bottom:18px;">Тариф «1000 ккал»: 21 рецепт с граммовками и КБЖУ, список покупок и план готовки. Оплатили в мессенджере — прислали готовый PDF.</p>
           <p style="margin-bottom:18px;"><s style="opacity:.6;">790 ₽</s> <strong style="font-size:30px;color:#9be15d;">490 ₽</strong></p>
           <a href="menyu-doma.html" class="btn btn--primary">Смотреть меню для дома</a>
+          <button type="button" class="btn btn--outline-dark" data-open-order data-order-product="menyu-doma" style="margin-left:10px;">Купить через форму</button>
         </div>
       </div>
     </section>
@@ -4544,8 +4545,9 @@ html, body {
             <input type="text" id="qlPhone" placeholder="+7 (999) 000-00-00 или @ник" maxlength="80" required />
           </div>
           <div class="ql-field">
-            <label for="qlTariff">Какой рацион интересует</label>
+            <label for="qlTariff">Что вас интересует</label>
             <select id="qlTariff">
+              <option value="Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽">🏠 Меню для дома PDF (7 дней, 1000 ккал) — 490 ₽</option>
               <option value="Пробный заказ на 1–2 дня">Пробный заказ на 1–2 дня</option>
               <option value="Помогите подобрать калорийность">Помогите подобрать КБЖУ</option>
               <option value="Balance 1500 ккал (Хит, 5 блюд)" selected>Баланс (Balance) · 1500 ккал ★ Хит</option>
@@ -4703,7 +4705,7 @@ html, body {
     <div class="modal-card">
       <button type="button" class="modal-close" data-close-modal aria-label="Закрыть окно">✕</button>
       <h3 class="modal-title" id="orderModalTitle">Оформить заказ</h3>
-      <p class="modal-sub">Выберите удобный мессенджер или позвоните нам — ответим быстро и оформим доставку!</p>
+      <p class="modal-sub">Выберите удобный мессенджер или позвоните нам — ответим быстро и оформим заказ или покупку меню!</p>
 
       <div class="modal-selected-box">
         <div class="modal-selected-box__text">
@@ -4722,6 +4724,11 @@ html, body {
         <div class="modal-lead-grid">
           <input type="text" id="mlName" placeholder="Ваше имя" maxlength="80" required />
           <input type="text" id="mlPhone" placeholder="Телефон или @ник в ТГ" maxlength="80" required />
+          <select id="mlProduct" aria-label="Что вас интересует">
+            <option value="ration" selected>🍽 Готовый рацион с доставкой</option>
+            <option value="menyu-doma">🏠 Меню для дома PDF (7 дней, 1000 ккал) — 490 ₽</option>
+            <option value="consult">❓ Пока консультация / подбор</option>
+          </select>
           <select id="mlChannel" aria-label="Где вам написать">
             <option value="tg" selected>Написать в Telegram</option>
             <option value="call">Позвонить по телефону</option>
@@ -5119,6 +5126,12 @@ html, body {
       const calcSuffix = (fromCalc && window.__ppCalcSummary) ? ` · КБЖУ: ${window.__ppCalcSummary}` : '';
       modalSelectedMeta.textContent = `${formatRub(activePrice)} / день · ${periodLabel}${calcSuffix}`;
       currentOrderText = `Здравствуйте! Хочу заказать рацион PP-TOMSK: ${t.kcal} ккал (${t.meals} блюд в день), ${periodLabel} (${formatRub(activePrice)}/день).${calcSuffix ? ' Мой расчёт: ' + window.__ppCalcSummary : ''}`;
+    } else if (contextType === 'menyu-doma') {
+      modalSelectedLabel.textContent = 'PP-TOMSK ДОМА — Меню на 7 дней (PDF)';
+      modalSelectedMeta.textContent = '490 ₽ · 21 рецепт, КБЖУ и список покупок · PDF после оплаты';
+      currentOrderText = 'Здравствуйте! Хочу купить меню PP-TOMSK ДОМА на 7 дней «1000 ккал» за 490 ₽ (PDF). Подскажите, как оплатить?';
+      const mp = document.getElementById('mlProduct');
+      if (mp) mp.value = 'menyu-doma';
     } else if (contextType === 'cert') {
       modalSelectedLabel.textContent = `Электронный подарочный сертификат`;
       modalSelectedMeta.textContent = `Выбранный номинал: ${selectedCertNominal}`;
@@ -5151,7 +5164,10 @@ html, body {
       const certFlag = trigger.getAttribute('data-order-cert');
       const isFromCalc = trigger.id === 'calcOrderBtn';
       if (isFromCalc) window.__ppCalcUsed = true;
-      if (tariffKey) {
+      const productFlag = trigger.getAttribute('data-order-product');
+      if (productFlag) {
+        openOrderModal(productFlag);
+      } else if (tariffKey) {
         openOrderModal('tariff', tariffKey, isFromCalc);
       } else if (certFlag) {
         openOrderModal('cert');
@@ -5165,6 +5181,27 @@ html, body {
       closeOrderModal();
     }
   });
+
+  const mlProductEl = document.getElementById('mlProduct');
+  if (mlProductEl) {
+    mlProductEl.addEventListener('change', () => {
+      if (mlProductEl.value === 'menyu-doma') {
+        modalSelectedLabel.textContent = 'PP-TOMSK ДОМА — Меню на 7 дней (PDF)';
+        modalSelectedMeta.textContent = '490 ₽ · 21 рецепт, КБЖУ и список покупок · PDF после оплаты';
+        currentOrderText = 'Здравствуйте! Хочу купить меню PP-TOMSK ДОМА на 7 дней «1000 ккал» за 490 ₽ (PDF). Подскажите, как оплатить?';
+      } else if (mlProductEl.value === 'consult') {
+        modalSelectedLabel.textContent = 'Консультация и подбор PP-TOMSK';
+        modalSelectedMeta.textContent = 'Работаем 10:00–22:00 · Подберём рацион или меню для дома';
+        currentOrderText = 'Здравствуйте! Хочу подобрать питание PP-TOMSK. Подскажите, что лучше подойдёт?';
+      } else {
+        modalSelectedLabel.textContent = 'Подбор и заказ рациона PP-TOMSK';
+        modalSelectedMeta.textContent = 'Работаем 10:00–22:00 · Доставка Вт/Чт/Сб/Вс 18:00–22:00';
+        currentOrderText = 'Здравствуйте! Хочу заказать доставку правильного питания PP-TOMSK. Подскажите, пожалуйста, по ближайшей доставке!';
+      }
+      const tgBtn = document.getElementById('modalTgOrderBtn');
+      if (tgBtn) tgBtn.href = 'https://t.me/pp_tomsk_zakaz?text=' + encodeURIComponent(currentOrderText);
+    });
+  }
 
   if (copyOrderBtn) {
     copyOrderBtn.addEventListener('click', () => {
@@ -5612,6 +5649,14 @@ html, body {
       }
     }
 
+    // 4a. Пришли со страницы меню для дома — предвыбрать покупку PDF
+    try {
+      if (new URLSearchParams(window.location.search).get('order') === 'menyu-doma') {
+        const q = document.getElementById('qlTariff');
+        if (q) q.value = 'Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽';
+      }
+    } catch (e) {}
+
     // 4. Bottom Quick Lead Form
     const qlForm = document.getElementById('quickLeadForm');
     if (qlForm) {
@@ -5639,7 +5684,10 @@ html, body {
         e.preventDefault();
         const labelTxt = document.getElementById('modalSelectedLabel')?.textContent?.trim() || 'Заказ рациона';
         const metaTxt = document.getElementById('modalSelectedMeta')?.textContent?.trim() || '';
-        const combinedTariff = metaTxt && !metaTxt.startsWith('Работаем') ? `${labelTxt} (${metaTxt})` : labelTxt;
+        let combinedTariff = metaTxt && !metaTxt.startsWith('Работаем') ? `${labelTxt} (${metaTxt})` : labelTxt;
+        if (document.getElementById('mlProduct')?.value === 'menyu-doma') {
+          combinedTariff = 'Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽';
+        }
         sendLeadToCrm({
           nameEl: document.getElementById('mlName'),
           phoneEl: document.getElementById('mlPhone'),
