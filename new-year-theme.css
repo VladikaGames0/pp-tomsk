@@ -48,7 +48,7 @@ html.pp-ny-active .site-header {
   border-bottom-color: rgba(233, 197, 111, 0.2);
 }
 
-/* A small, static snowflake near the hero edge—no snowfall or distracting motion. */
+/* Original hero crystal. */
 html.pp-ny-active .hero {
   position: relative;
   isolation: isolate;
@@ -65,7 +65,7 @@ html.pp-ny-active .hero::before {
   opacity: 0.78;
   filter: drop-shadow(0 2px 7px rgba(233, 197, 111, 0.24));
   pointer-events: none;
-  background: center / contain no-repeat url("/new-year-snowflake.svg");
+  background: center / contain no-repeat url("/new-year-snowflake.svg?v=1");
 }
 
 html.pp-ny-active .hero > .container {
@@ -77,6 +77,59 @@ html.pp-ny-active .hero__title-accent {
   text-shadow: 0 0 22px rgba(233, 197, 111, 0.12);
 }
 
+/* Three small crystals are attached to selected sections, so they travel with the page as it scrolls. */
+html.pp-ny-active .pp-nyflake-host {
+  position: relative;
+  isolation: isolate;
+}
+
+html.pp-ny-active .pp-nyflake-host > .container {
+  position: relative;
+  z-index: 2;
+}
+
+html.pp-ny-active .pp-nyflake {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  width: 29px;
+  height: 29px;
+  background: center / contain no-repeat url("/new-year-snowflake.svg?v=1");
+  filter: drop-shadow(0 2px 6px rgba(233, 197, 111, 0.2));
+  pointer-events: none;
+  animation: pp-nyflake-drift 9s ease-in-out infinite;
+}
+
+html.pp-ny-active .pp-nyflake--1 {
+  top: 28px;
+  right: clamp(12px, calc((100vw - 1180px) / 2 - 44px), 100px);
+  opacity: 0.34;
+  animation-delay: -1s;
+}
+
+html.pp-ny-active .pp-nyflake--2 {
+  top: 48%;
+  left: clamp(12px, calc((100vw - 1180px) / 2 - 44px), 100px);
+  width: 23px;
+  height: 23px;
+  opacity: 0.24;
+  animation-delay: -4s;
+}
+
+html.pp-ny-active .pp-nyflake--3 {
+  right: clamp(12px, calc((100vw - 1180px) / 2 - 44px), 100px);
+  bottom: 24px;
+  width: 26px;
+  height: 26px;
+  opacity: 0.29;
+  animation-delay: -7s;
+}
+
+@keyframes pp-nyflake-drift {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-4deg); }
+  50% { transform: translate3d(0, -6px, 0) rotate(4deg); }
+}
+
 @media (max-width: 680px) {
   html.pp-ny-active .hero::before {
     top: 14px;
@@ -86,15 +139,38 @@ html.pp-ny-active .hero__title-accent {
     opacity: 0.66;
     filter: drop-shadow(0 1px 5px rgba(233, 197, 111, 0.2));
   }
+
+  html.pp-ny-active .pp-nyflake {
+    width: 22px;
+    height: 22px;
+  }
+
+  html.pp-ny-active .pp-nyflake--1 {
+    top: 16px;
+    right: 8px;
+    opacity: 0.2;
+  }
+
+  html.pp-ny-active .pp-nyflake--2 {
+    top: auto;
+    bottom: 18px;
+    left: 8px;
+    width: 18px;
+    height: 18px;
+    opacity: 0.16;
+  }
+
+  html.pp-ny-active .pp-nyflake--3 {
+    right: 10px;
+    bottom: 14px;
+    width: 20px;
+    height: 20px;
+    opacity: 0.18;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.pp-ny-active *,
-  html.pp-ny-active *::before,
-  html.pp-ny-active *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  html.pp-ny-active .pp-nyflake {
+    animation: none !important;
   }
 }
