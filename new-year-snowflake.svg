@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
+  <defs>
+    <linearGradient id="iceGold" x1="20" y1="14" x2="77" y2="82" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F7FBFF"/>
+      <stop offset="0.5" stop-color="#DCE9F4"/>
+      <stop offset="1" stop-color="#E8C46F"/>
+    </linearGradient>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.2" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+    <g id="crystal-arm" stroke="url(#iceGold)" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M48 48V12" stroke-width="2.6"/>
+      <path d="M48 31 40.5 23.5M48 31l7.5-7.5M48 21l-5-5M48 21l5-5" stroke-width="2.1"/>
+      <path d="m48 12-4.2 4.2M48 12l4.2 4.2" stroke-width="1.8"/>
+      <circle cx="48" cy="10" r="2.1" fill="#F3D48A" stroke="none"/>
+    </g>
+  </defs>
+  <g filter="url(#softGlow)" opacity="0.96">
+    <use href="#crystal-arm"/>
+    <use href="#crystal-arm" transform="rotate(60 48 48)"/>
+    <use href="#crystal-arm" transform="rotate(120 48 48)"/>
+    <use href="#crystal-arm" transform="rotate(180 48 48)"/>
+    <use href="#crystal-arm" transform="rotate(240 48 48)"/>
+    <use href="#crystal-arm" transform="rotate(300 48 48)"/>
+  </g>
+  <circle cx="48" cy="48" r="5.2" fill="#122019" stroke="#E8C46F" stroke-width="1.5"/>
+  <path d="m48 44.2 1.1 2.7 2.7 1.1-2.7 1.1-1.1 2.7-1.1-2.7-2.7-1.1 2.7-1.1 1.1-2.7Z" fill="#F7E6B4"/>
+  <circle cx="21" cy="48" r="1.35" fill="#F7FBFF" opacity="0.72"/>
+  <circle cx="75" cy="48" r="1.35" fill="#F7FBFF" opacity="0.72"/>
+</svg>

@@ -1,0 +1,100 @@
+/* PP-TOMSK — understated New Year accents. Controlled by new-year-mode.js. */
+
+/* One switch off hides the existing seasonal promotion as well as the new accents. */
+html.pp-ny-off .ny-banner {
+  display: none !important;
+}
+
+html.pp-ny-active .ny-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(187, 53, 56, 0.16), transparent 42%),
+    linear-gradient(120deg, #0d2418 0%, #173b27 52%, #1f2d16 100%);
+  border-bottom: 1px solid rgba(241, 198, 109, 0.42);
+}
+
+html.pp-ny-active .ny-banner::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(90deg,
+    transparent 0%, #c94e48 14%, #e9c56f 31%, #70ad50 50%,
+    #e9c56f 69%, #c94e48 86%, transparent 100%);
+  pointer-events: none;
+}
+
+html.pp-ny-active .ny-banner__pill {
+  background: linear-gradient(135deg, #f4d782 0%, #e5b657 100%);
+  box-shadow: 0 2px 12px rgba(229, 182, 87, 0.2);
+}
+
+html.pp-ny-active .ny-banner__btn {
+  background: rgba(193, 61, 57, 0.18);
+  border-color: rgba(235, 142, 116, 0.58);
+  color: #ffe7c0;
+}
+
+html.pp-ny-active .ny-banner__btn:hover {
+  background: linear-gradient(135deg, #e9c56f 0%, #f4d782 100%);
+  border-color: #f4d782;
+  color: #152016;
+}
+
+html.pp-ny-active .site-header {
+  border-bottom-color: rgba(233, 197, 111, 0.2);
+}
+
+/* A small, static snowflake near the hero edge—no snowfall or distracting motion. */
+html.pp-ny-active .hero {
+  position: relative;
+  isolation: isolate;
+}
+
+html.pp-ny-active .hero::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  top: 18px;
+  right: clamp(18px, calc((100vw - 1180px) / 2), 92px);
+  width: 46px;
+  height: 46px;
+  opacity: 0.78;
+  filter: drop-shadow(0 2px 7px rgba(233, 197, 111, 0.24));
+  pointer-events: none;
+  background: center / contain no-repeat url("/new-year-snowflake.svg");
+}
+
+html.pp-ny-active .hero > .container {
+  position: relative;
+  z-index: 1;
+}
+
+html.pp-ny-active .hero__title-accent {
+  text-shadow: 0 0 22px rgba(233, 197, 111, 0.12);
+}
+
+@media (max-width: 680px) {
+  html.pp-ny-active .hero::before {
+    top: 14px;
+    right: 16px;
+    width: 34px;
+    height: 34px;
+    opacity: 0.66;
+    filter: drop-shadow(0 1px 5px rgba(233, 197, 111, 0.2));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.pp-ny-active *,
+  html.pp-ny-active *::before,
+  html.pp-ny-active *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
