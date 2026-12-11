@@ -176,7 +176,7 @@
 }
 .gift-sample-certificate {
   display: grid;
-  grid-template-columns: minmax(0,1.18fr) minmax(130px,.82fr);
+  grid-template-columns: minmax(0,1.3fr) minmax(130px,.7fr);
   gap: 0;
   overflow: hidden;
   padding: 12px;
@@ -200,7 +200,7 @@
 .gift-sample-certificate__brand img { width:38px; height:38px; border-radius:50%; }
 .gift-sample-certificate__brand small { display:block; margin-top:2px; color:#6c7b6d; font-size:8px; font-weight:700; letter-spacing:.08em; }
 .gift-sample-certificate__kicker { margin-top:19px; color:#4f8a36; font-size:9px; font-weight:900; letter-spacing:.12em; text-transform:uppercase; }
-.gift-sample-certificate__paper h2 { margin:4px 0 3px; color:#143923; font:700 clamp(22px,3vw,34px)/1.05 Georgia,'Times New Roman',serif; letter-spacing:.01em; }
+.gift-sample-certificate__paper h2 { max-width:100%; margin:4px 0 3px; color:#143923; font:700 clamp(20px,2.1vw,27px)/1.08 Georgia,'Times New Roman',serif; letter-spacing:.01em; overflow-wrap:anywhere; }
 .gift-sample-certificate__subtitle { margin:0; color:#3e7045; font:italic 16px/1.25 Georgia,'Times New Roman',serif; }
 .gift-sample-certificate__rule { height:1px; margin:15px 0; background:linear-gradient(90deg,#d7b65b,transparent); }
 .gift-sample-certificate__package { display:grid; gap:9px; padding:12px; border:1px solid rgba(39,90,49,.17); border-radius:11px; background:rgba(255,255,255,.5); }
