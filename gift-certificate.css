@@ -64,16 +64,6 @@
   font-size: 16px;
   line-height: 1.65;
 }
-.gift-home-promo__art {
-  position: relative;
-  z-index: 1;
-  display: block;
-  width: 100%;
-  border-radius: 18px;
-  border: 1px solid rgba(233,197,111,.35);
-  box-shadow: var(--gift-shadow);
-  transform: rotate(1deg);
-}
 .gift-home-promo__snow {
   position: absolute;
   z-index: 0;
@@ -220,6 +210,24 @@
 .gift-sample-certificate__footer strong { color:#315d36; font-size:9px; }
 .gift-sample-certificate__photo { min-width:0; overflow:hidden; border:1px solid rgba(225,189,102,.82); border-left:0; }
 .gift-sample-certificate__photo img { display:block; width:100%; height:100%; min-height:348px; object-fit:cover; }
+/* Compact landscape certificate preview for the homepage promo. */
+.gift-home-promo__certificate {
+  width:100%; height:auto !important; aspect-ratio:1.42 / 1; max-height:360px;
+  padding:8px; border-radius:18px; transform:rotate(1deg);
+}
+.gift-home-promo__certificate .gift-sample-certificate__paper,
+.gift-home-promo__certificate .gift-sample-certificate__photo { min-height:0; height:100%; }
+ .gift-home-promo__certificate .gift-sample-certificate__paper { padding:clamp(10px,1.3vw,16px); }
+.gift-home-promo__certificate .gift-sample-certificate__brand img { width:30px; height:30px; }
+.gift-home-promo__certificate .gift-sample-certificate__kicker { margin-top:8px; font-size:8px; }
+.gift-home-promo__certificate .gift-sample-certificate__paper h2 { font-size:clamp(15px,1.7vw,21px); }
+.gift-home-promo__certificate .gift-sample-certificate__subtitle { font-size:clamp(10px,1.1vw,13px); }
+.gift-home-promo__certificate .gift-sample-certificate__rule { margin:8px 0; }
+.gift-home-promo__certificate .gift-sample-certificate__package { gap:5px; padding:8px; }
+.gift-home-promo__certificate .gift-sample-certificate__package strong { font-size:11px; }
+.gift-home-promo__certificate .gift-sample-certificate__footer { margin-top:8px; font-size:7px; }
+.gift-home-promo__certificate .gift-sample-certificate__footer strong { font-size:8px; }
+.gift-home-promo__certificate .gift-sample-certificate__photo img { min-height:0; height:100%; object-fit:cover; }
 .gift-hero__sparkle {
   position: absolute;
   z-index: -1;
@@ -407,7 +415,8 @@
   .gift-input-group--full { grid-column: auto; }
   .gift-how-grid { grid-template-columns: 1fr; }
   .gift-home-promo__card { grid-template-columns: 1fr; gap: 22px; }
-  .gift-home-promo__art { max-width: 440px; margin-inline: auto; order: -1; }
+  .gift-home-promo__certificate { max-width: 440px; margin-inline: auto; order: -1; }
+  .gift-home-promo__certificate .gift-sample-certificate__paper h2 { font-size: clamp(17px,4.5vw,22px); }
   .gift-home-promo__text { font-size: 14px; }
   .gift-summary-total strong { font-size: 24px; }
 }
