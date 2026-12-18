@@ -1,25 +1,26 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<yml_catalog date="2026-11-22 19:35">
+<?xml version='1.0' encoding='UTF-8'?>
+<yml_catalog date="2026-11-20 00:00">
   <shop>
     <name>PP-TOMSK</name>
     <company>Сервис доставки правильного питания PP-TOMSK</company>
     <url>https://pp-tomsk.ru/</url>
     <currencies>
-      <currency id="RUB" rate="1"/>
-      <currency id="RUR" rate="1"/>
+      <currency id="RUB" rate="1" />
+      <currency id="RUR" rate="1" />
     </currencies>
     <categories>
       <category id="1">Пробные рационы питания</category>
       <category id="2">Дневные рационы с расчётом КБЖУ</category>
       <category id="3">Курсы питания на 14 дней</category>
       <category id="4">Меню для домашней готовки (PDF)</category>
+      <category id="5">Подарочные сертификаты</category>
     </categories>
     <delivery-options>
-      <option cost="0" days="1" order-before="17"/>
+      <option cost="0" days="1" order-before="17" />
     </delivery-options>
     <offers>
       <offer id="pptrial1d" available="true">
-        <name>Пробный сет готового питания PP-TOMSK на 1 день (3–5 блюд с КБЖУ)</name>
+        <name>Пробный сет готового питания PP-TOMSK на 1 день — от 1 000 ₽</name>
         <vendor>PP-TOMSK</vendor>
         <vendorCode>PPT01</vendorCode>
         <url>https://pp-tomsk.ru/?utm_source=yandex_yml&amp;utm_medium=organic_feed&amp;utm_campaign=trial_1d#quickLeadForm</url>
@@ -30,9 +31,9 @@
         <store>false</store>
         <pickup>true</pickup>
         <delivery>true</delivery>
-        <shortDescription>Полноценный дневной рацион в Томске из 3–5 свежих ресторанных блюд с точным расчётом калорий и БЖУ в герметичных порционных контейнерах.</shortDescription>
-        <description>Пробный дневной сет готового правильного питания позволяет оценить вкус блюд, размер порций и свежесть продуктов перед переходом на регулярную программу. Повара готовят рацион утром в день привоза из охлаждённого мяса, птицы, рыбы, круп и свежих овощей без белого сахара и избытка масла. Все приёмы пищи упакованы в удобные герметичные контейнеры с маркировкой приёмов пищи и рассчитанным балансом белков, жиров и углеводов.</description>
-        <sales_notes>Оформление до 17:00 за день до доставки.</sales_notes>
+        <shortDescription>Пробный дневной рацион из 3–5 блюд с КБЖУ. Цена от 1 000 ₽/день; итог зависит от выбранной программы.</shortDescription>
+        <description>Пробный дневной рацион PP-TOMSK помогает оценить вкус блюд, размер порций и свежесть продуктов перед переходом на регулярную программу. На выбор доступны программы от 1 000 до 2 500 ккал. Минимальная стоимость — 1 000 ₽ за день; точная цена зависит от выбранной программы. Повара готовят рацион утром в день привоза из охлаждённых продуктов, без белого сахара и избытка масла.</description>
+        <sales_notes>Оформление до 17:00 за день до доставки. Цена от 1 000 ₽/день, зависит от выбранной программы.</sales_notes>
         <country_of_origin>Россия</country_of_origin>
         <param name="Калорийность">1000–2500 ккал на выбор</param>
         <param name="Количество блюд в день">3–5</param>
@@ -211,6 +212,7 @@
         <vendorCode>PPDOMA7</vendorCode>
         <url>https://pp-tomsk.ru/menyu-doma.html?utm_source=yandex_yml&amp;utm_medium=organic_feed&amp;utm_campaign=menyu_doma_pdf</url>
         <price>490</price>
+        <oldprice>790</oldprice>
         <currencyId>RUB</currencyId>
         <categoryId>4</categoryId>
         <picture>https://pp-tomsk.ru/menu-doma-cover.jpg</picture>
@@ -224,6 +226,96 @@
         <param name="Калорийность">891–992 ккал в день</param>
         <param name="Количество рецептов">21</param>
         <param name="Формат">PDF</param>
+      </offer>
+      <offer id="ppslim1300c14" available="true">
+        <name>Курс питания на 14 дней PP-TOMSK Slim 1300 ккал (1035 ₽ в день)</name>
+        <vendor>PP-TOMSK</vendor>
+        <vendorCode>PPT1300C14</vendorCode>
+        <url>https://pp-tomsk.ru/pohudenie.html?utm_source=yandex_yml&amp;utm_medium=organic_feed&amp;utm_campaign=slim_1300_14d#tariffs</url>
+        <price>14490</price>
+        <oldprice>16100</oldprice>
+        <currencyId>RUB</currencyId>
+        <categoryId>3</categoryId>
+        <picture>https://pp-tomsk.ru/feed-images/dish-omelette-cheese.jpg</picture>
+        <store>false</store>
+        <pickup>true</pickup>
+        <delivery>true</delivery>
+        <shortDescription>Курс готового питания Slim 1300 ккал на 14 дней: 4 блюд в день, 1035 ₽ за рацион дня, скидка 10%.</shortDescription>
+        <description>Курс правильного питания PP-TOMSK Slim на 14 дней включает 14 дневных рационов по 4 блюд, калорийностью 1300 ккал. При покупке курса действует скидка 10%: 1035 ₽ за день, всего 14490 ₽ вместо 16100 ₽. Доставка по Томску бесплатная.</description>
+        <sales_notes>Оформление до 17:00 за день до доставки. Скидка 10% уже учтена в цене курса.</sales_notes>
+        <country_of_origin>Россия</country_of_origin>
+        <param name="Калорийность">1300 ккал</param>
+        <param name="Длительность программы">14 дней</param>
+        <param name="Количество блюд в день">4</param>
+        <param name="Стоимость одного дня в курсе">1035 ₽</param>
+        <param name="Город доставки">Томск</param>
+      </offer>
+      <offer id="ppfit2000c14" available="true">
+        <name>Курс питания на 14 дней PP-TOMSK Fit 2000 ккал (1395 ₽ в день)</name>
+        <vendor>PP-TOMSK</vendor>
+        <vendorCode>PPT2000C14</vendorCode>
+        <url>https://pp-tomsk.ru/sport-pitanie.html?utm_source=yandex_yml&amp;utm_medium=organic_feed&amp;utm_campaign=fit_2000_14d#tariffs</url>
+        <price>19530</price>
+        <oldprice>21700</oldprice>
+        <currencyId>RUB</currencyId>
+        <categoryId>3</categoryId>
+        <picture>https://pp-tomsk.ru/feed-images/dish-teriyaki-rice.jpg</picture>
+        <store>false</store>
+        <pickup>true</pickup>
+        <delivery>true</delivery>
+        <shortDescription>Курс готового питания Fit 2000 ккал на 14 дней: 5 блюд в день, 1395 ₽ за рацион дня, скидка 10%.</shortDescription>
+        <description>Курс правильного питания PP-TOMSK Fit на 14 дней включает 14 дневных рационов по 5 блюд, калорийностью 2000 ккал. При покупке курса действует скидка 10%: 1395 ₽ за день, всего 19530 ₽ вместо 21700 ₽. Доставка по Томску бесплатная.</description>
+        <sales_notes>Оформление до 17:00 за день до доставки. Скидка 10% уже учтена в цене курса.</sales_notes>
+        <country_of_origin>Россия</country_of_origin>
+        <param name="Калорийность">2000 ккал</param>
+        <param name="Длительность программы">14 дней</param>
+        <param name="Количество блюд в день">5</param>
+        <param name="Стоимость одного дня в курсе">1395 ₽</param>
+        <param name="Город доставки">Томск</param>
+      </offer>
+      <offer id="pppower2500c14" available="true">
+        <name>Курс питания на 14 дней PP-TOMSK Power 2500 ккал (1575 ₽ в день)</name>
+        <vendor>PP-TOMSK</vendor>
+        <vendorCode>PPT2500C14</vendorCode>
+        <url>https://pp-tomsk.ru/sport-pitanie.html?utm_source=yandex_yml&amp;utm_medium=organic_feed&amp;utm_campaign=power_2500_14d#tariffs</url>
+        <price>22050</price>
+        <oldprice>24500</oldprice>
+        <currencyId>RUB</currencyId>
+        <categoryId>3</categoryId>
+        <picture>https://pp-tomsk.ru/feed-images/dish-seafood-caviar.jpg</picture>
+        <store>false</store>
+        <pickup>true</pickup>
+        <delivery>true</delivery>
+        <shortDescription>Курс готового питания Power 2500 ккал на 14 дней: 5 блюд в день, 1575 ₽ за рацион дня, скидка 10%.</shortDescription>
+        <description>Курс правильного питания PP-TOMSK Power на 14 дней включает 14 дневных рационов по 5 блюд, калорийностью 2500 ккал. При покупке курса действует скидка 10%: 1575 ₽ за день, всего 22050 ₽ вместо 24500 ₽. Доставка по Томску бесплатная.</description>
+        <sales_notes>Оформление до 17:00 за день до доставки. Скидка 10% уже учтена в цене курса.</sales_notes>
+        <country_of_origin>Россия</country_of_origin>
+        <param name="Калорийность">2500 ккал</param>
+        <param name="Длительность программы">14 дней</param>
+        <param name="Количество блюд в день">5</param>
+        <param name="Стоимость одного дня в курсе">1575 ₽</param>
+        <param name="Город доставки">Томск</param>
+      </offer>
+      <offer id="ppgiftcertificate" available="true">
+        <name>Подарочный сертификат PP-TOMSK на 1, 2 или 7 дней — от 1 000 ₽</name>
+        <vendor>PP-TOMSK</vendor>
+        <vendorCode>PPTCERT</vendorCode>
+        <url>https://pp-tomsk.ru/podarochnyy-sertifikat.html?utm_source=yandex_yml&amp;utm_medium=organic_feed&amp;utm_campaign=gift_certificate#giftBuilder</url>
+        <price>1000</price>
+        <currencyId>RUB</currencyId>
+        <categoryId>5</categoryId>
+        <picture>https://pp-tomsk.ru/hero-studio.webp</picture>
+        <store>false</store>
+        <pickup>false</pickup>
+        <delivery>false</delivery>
+        <shortDescription>Электронный сертификат на 1, 2 или 7 дней для одной из пяти программ. Цена от 1 000 ₽; точная сумма зависит от программы и срока.</shortDescription>
+        <description>Подарочный сертификат PP-TOMSK на 1, 2 или 7 дней питания. Цена рассчитывается по обычной стоимости выбранной программы за день; скидка курса от 14 дней к сертификату не применяется. Точные цены: Light — 1 день 1 000 ₽, 2 дня 2 000 ₽, 7 дней 7 000 ₽; Slim — 1 150 ₽, 2 300 ₽, 8 050 ₽; Balance — 1 350 ₽, 2 700 ₽, 9 450 ₽; Fit — 1 550 ₽, 3 100 ₽, 10 850 ₽; Power — 1 750 ₽, 3 500 ₽, 12 250 ₽. В каждой программе суммы указаны соответственно за 1, 2 и 7 дней. Выберите программу и срок на странице сертификата: сумма рассчитаетcя автоматически. После подтверждения оплаты оператор подготовит персональный PDF-сертификат и отправит покупателю в выбранный мессенджер. Доставка питания по Томску включена.</description>
+        <sales_notes>Цена от 1 000 ₽. Точная стоимость зависит от выбранной программы и длительности; PDF отправляется после подтверждения оплаты.</sales_notes>
+        <country_of_origin>Россия</country_of_origin>
+        <param name="Программы">Light, Slim, Balance, Fit, Power</param>
+        <param name="Длительность">1, 2 или 7 дней</param>
+        <param name="Минимальная цена">1 000 ₽</param>
+        <param name="Город доставки">Томск</param>
       </offer>
     </offers>
   </shop>
