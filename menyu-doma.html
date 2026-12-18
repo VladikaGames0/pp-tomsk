@@ -408,11 +408,11 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
               <option value="Покупка: PP-TOMSK ДОМА — Меню на 7 дней PDF (1000 ккал) — 490 ₽" selected>🏠 Меню для дома PDF (7 дней, 1000 ккал) — 490 ₽</option>
               <option value="Пробный заказ на 1–2 дня">Пробный заказ на 1–2 дня</option>
               <option value="Помогите подобрать калорийность">Помогите подобрать КБЖУ</option>
-              <option value="Balance 1500 ккал (Хит, 5 блюд)">Баланс (Balance) · 1500 ккал ★ Хит</option>
-              <option value="Light 1000 ккал (3 блюда)">Лёгкий (Light) · 1000 ккал (от 900 ₽)</option>
-              <option value="Slim 1300 ккал (4 блюда)">Стройность (Slim) · 1300 ккал (от 1 035 ₽)</option>
-              <option value="Fit 2000 ккал (5 блюд)">Фитнес (Fit) · 2000 ккал (от 1 395 ₽)</option>
-              <option value="Power 2500 ккал (5 блюд)">Сила (Power) · 2500 ккал (от 1 575 ₽)</option>
+              <option value="Balance 1500 ккал (Хит, 5 блюд)">Баланс (Balance) · 1500 ккал ★ Хит (1 350 ₽/день; 1 215 ₽/день при курсе 14 дней)</option>
+              <option value="Light 1000 ккал (3 блюда)">Лёгкий (Light) · 1000 ккал (1 000 ₽/день; 900 ₽/день при курсе 14 дней)</option>
+              <option value="Slim 1300 ккал (4 блюда)">Стройность (Slim) · 1300 ккал (1 150 ₽/день; 1 035 ₽/день при курсе 14 дней)</option>
+              <option value="Fit 2000 ккал (5 блюд)">Фитнес (Fit) · 2000 ккал (1 550 ₽/день; 1 395 ₽/день при курсе 14 дней)</option>
+              <option value="Power 2500 ккал (5 блюд)">Сила (Power) · 2500 ккал (1 750 ₽/день; 1 575 ₽/день при курсе 14 дней)</option>
             </select>
           </div>
           <div class="ql-field">
@@ -465,9 +465,26 @@ td.day{font-weight:800;color:#2f6b12;white-space:nowrap}
     var submitBtn = document.getElementById('mdSubmitBtn');
     var statusBox = document.getElementById('mdStatus');
     var name = (nameEl.value || '').trim();
-    var phone = (phoneEl.value || '').trim();
+    var rawContact = (phoneEl.value || '').trim();
+    var phone = rawContact;
     var channel = channelEl.value || 'tg';
     if (!name || !phone) return;
+    var isHandle = /^@[A-Za-z0-9_.]{3,31}$/.test(rawContact);
+    var digits = rawContact.replace(/\D/g, '');
+    var isPhoneInput = /^[+\d\s().-]+$/.test(rawContact);
+    if (isHandle) {
+      phone = rawContact;
+    } else if (isPhoneInput && digits.length === 10) {
+      phone = '+7' + digits;
+    } else if (isPhoneInput && digits.length === 11 && /^[78]/.test(digits)) {
+      phone = '+7' + digits.slice(1);
+    } else {
+      statusBox.className = 'ql-status ql-status--error';
+      statusBox.textContent = 'Проверьте контакт: укажите полный номер телефона или @ник (не менее 3 символов).';
+      statusBox.style.display = 'block';
+      phoneEl.focus();
+      return;
+    }
     if (consentEl && !consentEl.checked) { consentEl.focus(); return; }
     var channelLabels = { tg: 'Telegram', call: 'по телефону', max: 'MAX' };
     var channelLabel = channelLabels[channel] || 'мессенджер';
