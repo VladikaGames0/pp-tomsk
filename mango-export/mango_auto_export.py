@@ -208,6 +208,59 @@ def paste_text(pg, text: str):
         pg.write(text, interval=0.02)
 
 
+def get_clipboard_text():
+    """Текст из буфера обмена Windows или None, если недоступен."""
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        if not user32.OpenClipboard(None):
+            return None
+        try:
+            handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+            if not handle:
+                return None
+            locked = kernel32.GlobalLock(handle)
+            if not locked:
+                return None
+            try:
+                return ctypes.wstring_at(locked)
+            finally:
+                kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return None
+
+
+def _console_hwnd():
+    try:
+        return ctypes.windll.kernel32.GetConsoleWindow()
+    except Exception:
+        return None
+
+
+def minimize_console():
+    """Свернуть окно консоли: оно иначе перекрывает диалоги Mango."""
+    hwnd = _console_hwnd()
+    if hwnd:
+        try:
+            ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+            return True
+        except Exception:
+            pass
+    return False
+
+
+def restore_console():
+    hwnd = _console_hwnd()
+    if hwnd:
+        try:
+            ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            ctypes.windll.user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+
+
 def countdown_capture(pg, label: str, seconds: int = 3):
     """Тикающие секунды, пока пользователь наводит мышь на нужное место."""
     print(f"\n>>> Наведите мышь на: {label}")
@@ -233,8 +286,10 @@ def calibrate(cfg: dict):
           "окно — как обычно (лучше развёрнуто).")
     print("Для каждой позиции у вас будет 3 секунды навести мышь.")
     steps = [
-        ("date_from", "поле даты «с» (левая дата периода)"),
-        ("date_to", "поле даты «по» (правая дата периода)"),
+        ("date_from", "поле даты «с» — наведите на СЕРЕДИНУ поля, "
+                      "НЕ на значок календаря справа!"),
+        ("date_to", "поле даты «по» — наведите на СЕРЕДИНУ поля, "
+                    "НЕ на значок календаря справа!"),
         ("btn_form", "оранжевая кнопка «Сформировать»"),
         ("btn_export_csv", "кнопка «Экспорт в CSV» внизу слева"),
     ]
@@ -258,13 +313,63 @@ def calibrate(cfg: dict):
     return 0
 
 
+def _digits_only(text) -> str:
+    return "".join(ch for ch in str(text or "") if ch.isdigit())
+
+
 def fill_date(pg, cfg, key, label, d: date):
-    click_point(pg, cfg, key, label)
-    pg.hotkey("ctrl", "a")
-    if cfg.get("date_input_mode") == "text":
-        pg.write(d.strftime("%d.%m.%Y"), interval=0.03)
-    else:  # digits: 05072026 — QDateEdit заполняет секции сам
-        pg.write(d.strftime("%d%m%Y"), interval=0.03)
+    """
+    Ввести дату в поле Mango И убедиться, что она там появилась.
+
+    Зачем проверка: клик по краю поля открывает календарь (значок справа),
+    цифры при этом уходят в никуда, а дата остаётся старой — и скрипт
+    молча выгружает НЕ ТОТ период. Поэтому после ввода перечитываем поле
+    через Ctrl+A/Ctrl+C и сравниваем цифры с ожидаемыми. Не совпало —
+    повторяем: сначала обычным вводом, затем вставкой текста, затем со
+    сдвигом клика влево (ближе к середине поля, дальше от календаря).
+    """
+    xy = resolve_point(cfg, key)
+    if xy is None:
+        raise RuntimeError(
+            f"В config.json не задана точка «{label}». "
+            f"Запустите сначала: python mango_auto_export.py --calibrate")
+    expected_digits = d.strftime("%d%m%Y")
+    expected_text = d.strftime("%d.%m.%Y")
+    # Проверку через буфер обмена умеем только на Windows.
+    can_verify = hasattr(ctypes, "windll")
+
+    for attempt, offset_x in enumerate((0, -35, -70)):
+        x, y = xy[0] + offset_x, xy[1]
+        pg.click(x, y)
+        time.sleep(0.4)
+        pg.hotkey("ctrl", "a")
+        time.sleep(0.1)
+        if cfg.get("date_input_mode") == "text" or attempt == 1:
+            paste_text(pg, expected_text)
+        else:  # digits: 05072026 — QDateEdit заполняет секции сам
+            pg.write(expected_digits, interval=0.04)
+        pg.press("tab")
+        time.sleep(0.25)
+        if not can_verify:
+            return
+        # Перечитать поле: клик обратно, выделить всё, скопировать.
+        pg.click(x, y)
+        time.sleep(0.3)
+        pg.hotkey("ctrl", "a")
+        pg.hotkey("ctrl", "c")
+        time.sleep(0.1)
+        actual = get_clipboard_text()
+        if _digits_only(actual) == expected_digits:
+            if attempt:
+                print(f"    дата «{label}»: {expected_text} (со 2-й попытки)")
+            return
+        # Не совпало (или буфер пуст — клик, похоже, в календаре): следующая попытка.
+    raise RuntimeError(
+        f"Не удалось ввести дату «{label}» = {expected_text}: "
+        f"поле отвечает «{actual or 'пусто'}». Скорее всего, точка клика "
+        f"попадает в значок календаря справа от поля или мимо поля. "
+        f"Перекалибруйте: python mango_auto_export.py --calibrate — и "
+        f"наводите мышь на СЕРЕДИНУ поля с датой, не на значок календаря.")
 
 
 def wait_file_stable(path: Path, timeout_sec: int, pg) -> bool:
@@ -332,48 +437,58 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
         time.sleep(1)
     print("    Поехали.          ")
 
+    # Окно консоли посреди экрана перекрывает диалог экспорта Mango:
+    # сворачиваем себя на время кликов и возвращаемся в конце / при ошибке.
+    minimized = minimize_console()
+    if not minimized:
+        print("    (не смог свернуть окно консоли — отодвиньте его в угол, "
+              "чтобы не перекрывало Mango)")
     done = skipped = 0
-    for idx, (d1, d2) in enumerate(chunks, 1):
-        target = raw_dir / chunk_filename(d1, d2)
-        print(f"\n[{idx}/{len(chunks)}] {d1:%d.%m.%Y} — {d2:%d.%m.%Y} "
-              f"-> {target.name}")
-        if target.exists() and target.stat().st_size > 0 and not force:
-            print("    уже есть, пропускаю (resume)")
-            skipped += 1
-            continue
+    try:
+        for idx, (d1, d2) in enumerate(chunks, 1):
+            target = raw_dir / chunk_filename(d1, d2)
+            print(f"\n[{idx}/{len(chunks)}] {d1:%d.%m.%Y} — {d2:%d.%m.%Y} "
+                  f"-> {target.name}")
+            if target.exists() and target.stat().st_size > 0 and not force:
+                print("    уже есть, пропускаю (resume)")
+                skipped += 1
+                continue
 
-        fill_date(pg, cfg, "date_from", "поле даты «с»", d1)
-        fill_date(pg, cfg, "date_to", "поле даты «по»", d2)
-        click_point(pg, cfg, "btn_form", "кнопка «Сформировать»")
-        print(f"    сформировано, жду таблицу {form_wait} сек…")
-        time.sleep(form_wait)
+            fill_date(pg, cfg, "date_from", "с", d1)
+            fill_date(pg, cfg, "date_to", "по", d2)
+            click_point(pg, cfg, "btn_form", "кнопка «Сформировать»")
+            print(f"    сформировано, жду таблицу {form_wait} сек…")
+            time.sleep(form_wait)
 
-        click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
-        time.sleep(cfg["export_dialog_wait_sec"])
-        if cfg.get("use_enter_for_start_export"):
+            click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
+            time.sleep(cfg["export_dialog_wait_sec"])
+            if cfg.get("use_enter_for_start_export"):
+                pg.press("enter")
+            else:
+                click_point(pg, cfg, "btn_start_export",
+                            "кнопка «Начать экспорт»")
+            time.sleep(cfg["save_dialog_wait_sec"])
+
+            # Диалог сохранения Windows: фокус в «Имя файла» (Alt+N), вставить
+            # полный путь через буфер обмена (кириллица в пути не ломается) и Enter.
+            pg.hotkey("alt", "n")
+            pg.hotkey("ctrl", "a")
+            paste_text(pg, str(target))
             pg.press("enter")
-        else:
-            click_point(pg, cfg, "btn_start_export",
-                        "кнопка «Начать экспорт»")
-        time.sleep(cfg["save_dialog_wait_sec"])
-
-        # Диалог сохранения Windows: фокус в «Имя файла» (Alt+N), вставить
-        # полный путь через буфер обмена (кириллица в пути не ломается) и Enter.
-        pg.hotkey("alt", "n")
-        pg.hotkey("ctrl", "a")
-        paste_text(pg, str(target))
-        pg.press("enter")
-        print("    сохраняю…")
-        if not wait_file_stable(target, cfg["file_wait_timeout_sec"], pg):
-            raise RuntimeError(
-                f"Файл {target.name} не появился за "
-                f"{cfg['file_wait_timeout_sec']} сек. Проверьте диалог "
-                f"сохранения в Mango и увеличьте паузы в config.json "
-                f"(save_dialog_wait_sec / form_wait_sec), затем повторите "
-                f"запуск — готовые кусочки пропустятся сами.")
-        print(f"    готово: {target.stat().st_size} байт")
-        done += 1
-        time.sleep(cfg["between_chunks_sec"])
+            print("    сохраняю…")
+            if not wait_file_stable(target, cfg["file_wait_timeout_sec"], pg):
+                raise RuntimeError(
+                    f"Файл {target.name} не появился за "
+                    f"{cfg['file_wait_timeout_sec']} сек. Проверьте диалог "
+                    f"сохранения в Mango и увеличьте паузы в config.json "
+                    f"(save_dialog_wait_sec / form_wait_sec), затем повторите "
+                    f"запуск — готовые кусочки пропустятся сами.")
+            print(f"    готово: {target.stat().st_size} байт")
+            done += 1
+            time.sleep(cfg["between_chunks_sec"])
+    finally:
+        if minimized:
+            restore_console()
 
     print(f"\nВыгрузка завершена: сделано {done}, пропущено готовых {skipped}.")
     run_merge(raw_dir, out_dir, cfg)

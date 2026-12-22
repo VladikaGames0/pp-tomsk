@@ -90,6 +90,52 @@ class ChunkRangesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             auto.chunk_ranges(date(2026, 8, 1), date(2026, 8, 2), 0)
 
+    def test_fill_date_recovers_from_calendar_icon_click(self):
+        # Сценарий с реального скриншота: точка «по» оказалась на значке
+        # календаря — клик открывает календарь, цифры теряются, дата старая.
+        # fill_date должен повторить ввод со сдвигом клика влево и проверить.
+        class FakePG:
+            """Мини-Mango: зона поля x<=590, значок календаря x>590."""
+            def __init__(self):
+                self.field_value = "31.07.2026"   # старая дата в поле «по»
+                self.popup_open = False
+                self.clipboard = self.field_value
+                self.focused = False
+            def click(self, x, y):
+                self.popup_open = x > 590        # клик по календарю
+                self.focused = True
+            def hotkey(self, *keys):
+                if keys == ("ctrl", "c") and self.focused and not self.popup_open:
+                    self.clipboard = self.field_value
+            def write(self, text, interval=0.0):
+                if self.popup_open or not self.focused:
+                    return
+                digits = "".join(c for c in text if c.isdigit())
+                if len(digits) == 8:  # DDMMYYYY из digits-ввода или с точками
+                    self.field_value = (f"{digits[0:2]}.{digits[2:4]}."
+                                        f"{digits[4:8]}")
+            def press(self, key):
+                if key == "tab":
+                    self.focused = False
+
+        cfg = dict(auto.DEFAULT_CONFIG)
+        cfg["date_to"] = {"x": 610, "y": 100}    # точка на значке календаря
+        pg = FakePG()
+        orig_get = auto.get_clipboard_text
+        auto.get_clipboard_text = lambda: pg.clipboard
+        # на Linux windll нет -> can_verify=False; включаем проверку вручную
+        orig_windll = getattr(auto.ctypes, "windll", None)
+        try:
+            auto.ctypes.windll = object()        # маркер «Windows»
+            auto.fill_date(pg, cfg, "date_to", "по", date(2026, 7, 2))
+        finally:
+            auto.get_clipboard_text = orig_get
+            if orig_windll is None:
+                del auto.ctypes.windll
+            else:
+                auto.ctypes.windll = orig_windll
+        self.assertEqual(pg.field_value, "02.07.2026")
+
     def test_run_export_without_calibration_returns_2(self):
         # Без точек в конфиге — понятный код 2, а не трейсбек и не pyautogui.
         import tempfile
