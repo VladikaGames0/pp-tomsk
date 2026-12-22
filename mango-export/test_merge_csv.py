@@ -324,6 +324,45 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertFalse(auto._pixels_changed([], []))
         self.assertFalse(auto._pixels_changed(None, a))
 
+    def test_find_and_adopt_fresh_csv(self):
+        import os
+        import tempfile
+        import time
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as td:
+            root = _P(td)
+            old = root / "История_вызовов_01_01_2026_10_00.csv"
+            old.write_bytes(b"old")
+            sub = root / "Mango Office"
+            sub.mkdir()
+            new = sub / "История_вызовов_22_12_2026_21_00.csv"
+            new.write_bytes(b"newdata")
+            now = time.time()
+            os.utime(old, (now - 3600, now - 3600))
+            os.utime(new, (now, now))
+            found = auto.find_fresh_mango_csv(now - 60, roots=[root])
+            self.assertEqual(found, new)
+            target = root / "raw" / "mango_2026-07-01_2026-07-02.csv"
+            self.assertTrue(auto.adopt_fresh_csv(target, now - 60,
+                                                 roots=[root]))
+            self.assertEqual(target.read_bytes(), b"newdata")
+            self.assertFalse(new.exists())
+            # остался только старый файл — его не подхватываем
+            self.assertIsNone(auto.find_fresh_mango_csv(now - 60,
+                                                        roots=[root]))
+
+    def test_close_leftover_no_uia(self):
+        self.assertFalse(auto.close_leftover_dialogs(object()))
+
+    def test_tee_stream(self):
+        import io
+        a, b = io.StringIO(), io.StringIO()
+        tee = auto._TeeStream(a, b)
+        tee.write("привет\n")
+        tee.flush()
+        self.assertEqual(a.getvalue(), "привет\n")
+        self.assertEqual(b.getvalue(), "привет\n")
+
     def test_assemble_section_date(self):
         self.assertEqual(auto._assemble_section_date(["03", "07", "2026"]),
                          date(2026, 7, 3))

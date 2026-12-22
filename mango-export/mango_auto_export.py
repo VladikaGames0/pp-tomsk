@@ -37,7 +37,9 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import os
 import re
+import shutil
 import sys
 import time
 import traceback
@@ -1540,14 +1542,8 @@ def save_dialog_present():
     if windows is None:
         return None
     for win in windows:
-        try:
-            title = (win.window_text() or "").strip()
-            if title.startswith("Сохранение"):
-                return True
-            if win.element_info.class_name == "#32770" and "Сохран" in title:
-                return True
-        except Exception:
-            continue
+        if _is_save_window(win):
+            return True
     return False
 
 
@@ -1606,7 +1602,7 @@ def _save_filename_edit():
         return None
     for win in windows:
         try:
-            if not (win.window_text() or "").strip().startswith("Сохранение"):
+            if not _is_save_window(win):
                 continue
             edits = []
             for el in win.descendants(control_type="Edit"):
@@ -1666,56 +1662,299 @@ def try_set_save_filename_pywinauto(path_str: str) -> bool:
         return False
 
 
+def _is_save_window(win) -> bool:
+    """Окно диалога сохранения Windows? Заголовок «Сохранение…» или
+    класс #32770 со словом «Сохран» в заголовке."""
+    try:
+        title = (win.window_text() or "").strip()
+        if title.startswith("Сохранение"):
+            return True
+        return win.element_info.class_name == "#32770" and "Сохран" in title
+    except Exception:
+        return False
+
+
+def _mango_csv_roots():
+    """Где искать файл, сохранившийся под именем Mango: папки приложения
+    в AppData, Загрузки, Документы, Рабочий стол."""
+    roots = []
+    for env in ("APPDATA", "LOCALAPPDATA"):
+        value = os.environ.get(env)
+        if value:
+            roots.append(Path(value))
+    home = Path.home()
+    roots += [home / "Downloads", home / "Documents", home / "Desktop"]
+    seen, out = set(), []
+    for r in roots:
+        try:
+            key = str(r.resolve())
+        except Exception:
+            key = str(r)
+        if key not in seen and r.exists():
+            seen.add(key)
+            out.append(r)
+    return out
+
+
+def find_fresh_mango_csv(since_ts: float, roots=None):
+    """
+    Самый свежий файл «История_вызовов_*.csv» (имя по умолчанию от Mango)
+    с временем изменения не раньше since_ts. None — ничего такого нет.
+    """
+    if roots is None:
+        roots = _mango_csv_roots()
+    best, best_mtime = None, None
+    for root in roots:
+        root = Path(root)
+        if not root.exists():
+            continue
+        for dirpath, dirnames, filenames in os.walk(str(root)):
+            rel = os.path.relpath(dirpath, str(root))
+            depth = 0 if rel == "." else rel.count(os.sep) + 1
+            if depth >= 3:
+                dirnames[:] = []
+            for fn in filenames:
+                low = fn.lower()
+                if not low.endswith(".csv"):
+                    continue
+                if not low.startswith("история_вызовов"):
+                    continue
+                cand = Path(dirpath) / fn
+                try:
+                    st = cand.stat()
+                except OSError:
+                    continue
+                if st.st_size > 0 and st.st_mtime >= since_ts and \
+                        (best_mtime is None or st.st_mtime > best_mtime):
+                    best, best_mtime = cand, st.st_mtime
+    return best
+
+
+def adopt_fresh_csv(target: Path, since_ts: float, roots=None) -> bool:
+    """
+    Файл сохранился под именем Mango в его папку — перенести на target.
+    (Раньше в этом случае скрипт вечно ждал свой файл в raw\ и «висел».)
+    """
+    target = Path(target)
+    if target.exists() and target.stat().st_size > 0:
+        return True
+    found = find_fresh_mango_csv(since_ts, roots)
+    if found is None:
+        return False
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(found), str(target))
+        return target.exists() and target.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _click_save_button_pywinauto() -> bool:
+    """Нажать кнопку «Сохранить» диалога сохранения по имени (UIA)."""
+    windows = _uia_windows()
+    if not windows:
+        return False
+    for win in windows:
+        try:
+            if not _is_save_window(win):
+                continue
+            for el in win.descendants(control_type="Button"):
+                try:
+                    if (el.element_info.name or "").strip() in ("Сохранить", "Save"):
+                        try:
+                            el.click_input()
+                        except Exception:
+                            el.click()
+                        return True
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return False
+
+
+def _set_save_filename_every_way(pg, target: Path) -> bool:
+    """
+    Задать имя файла тремя способами, каждый раз с чтением обратно через
+    UIA: set_edit_text -> клик по полю+Ctrl+A+вставка -> type_keys.
+    True — в поле легло именно str(target).
+    """
+    path_str = str(target)
+    el = _save_filename_edit()
+    if el is not None:
+        try:
+            el.set_edit_text(path_str)
+        except Exception:
+            pass
+        try:
+            if (el.window_text() or "").strip().strip('"') == path_str:
+                return True
+        except Exception:
+            pass
+    el = _save_filename_edit()
+    if el is not None:
+        try:
+            rect = el.rectangle()
+            pg.click((rect.left + rect.right) // 2,
+                     (rect.top + rect.bottom) // 2)
+        except Exception:
+            focus_save_filename_pywinauto()
+        pg.hotkey("ctrl", "a")
+        paste_text(pg, path_str)
+        time.sleep(0.2)
+        el = _save_filename_edit() or el
+        try:
+            if (el.window_text() or "").strip().strip('"') == path_str:
+                return True
+        except Exception:
+            pass
+        try:
+            el.type_keys("^a", set_focus=True)
+            el.type_keys(path_str, set_focus=True)
+            if (el.window_text() or "").strip().strip('"') == path_str:
+                return True
+        except Exception:
+            pass
+        return False
+    # Элемент не нашёлся, но диалог, похоже, открыт (или UIA слеп):
+    # фокус при открытии обычно уже в поле имени — вставка + проверка
+    # чтением буфера обмена. Если диалог подтверждённо закрыт — не печатаем.
+    if save_dialog_present() is False:
+        return False
+    pg.hotkey("ctrl", "a")
+    paste_text(pg, path_str)
+    time.sleep(0.15)
+    pg.hotkey("ctrl", "a")
+    pg.hotkey("ctrl", "c")
+    time.sleep(0.15)
+    return _filename_field_ok(get_clipboard_text(), target)
+
+
 def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
     """
     Дождаться диалога сохранения и сохранить файл именно под нашим именем
     в нашу папку. ВАЖНО: без Alt+N — на русской раскладке Alt+N это Alt+Т,
     он уводит фокус с поля имени файла, и Enter сохраняет под именем
-    по умолчанию от Mango (скрипт потом вечно ждёт наш файл).
+    по умолчанию от Mango.
+
+    Если имя задать не удалось и файл ушёл под именем Mango в его папку —
+    сами находим свежий «История_вызовов_*.csv» и переносим на target,
+    вместо того чтобы вечно ждать свой файл (старое поведение).
     """
     target = Path(target)
-    for attempt in range(2):
-        # Диалог сохранения мог задержаться: ждём его появления, но не дольше
-        # 6 секунд (pywinauto этот диалог может не видеть — тогда просто
-        # печатаем дальше; вторая попытка в цикле всё равно повторит ввод).
-        deadline = time.monotonic() + 6
-        while time.monotonic() < deadline:
-            if save_dialog_present() is not False:
-                break
-            time.sleep(0.5)
+    since_ts = time.time() - 20  # файл мог начаться писаться чуть раньше
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if save_dialog_present() is not False:
+            break
+        time.sleep(0.5)
 
-        if try_set_save_filename_pywinauto(str(target)):
-            print("    имя файла задано напрямую (pywinauto)")
+    def _named_and_saved() -> bool:
+        if _set_save_filename_every_way(pg, target):
+            print("    имя файла задано и проверено")
         else:
-            # Фокус в поле имени: клик по полю через pywinauto (если доступен),
-            # иначе расчёт на фокус при открытии. Вставить путь и проверить
-            # чтением обратно из поля (нативные поля ввода отдают Ctrl+C
-            # честно, в отличие от полей Mango).
-            for _round in range(2):
-                focus_save_filename_pywinauto()
-                pg.hotkey("ctrl", "a")
-                paste_text(pg, str(target))
-                time.sleep(0.15)
-                pg.hotkey("ctrl", "a")
-                pg.hotkey("ctrl", "c")
-                time.sleep(0.15)
-                actual = get_clipboard_text()
-                if _filename_field_ok(actual, target):
-                    break
-                print(f"    в поле имени похоже на «{actual}» — повторяю ввод пути")
-
-        pg.press("enter")
+            print("    имя файла задать не удалось — сохраняю как есть "
+                  "и подхвачу файл с именем Mango сам")
+        if not _click_save_button_pywinauto():
+            pg.press("enter")
         print("    сохраняю…")
-        wait_sec = 25 if attempt == 0 else timeout_sec
-        if wait_file_stable(target, wait_sec, pg):
+        return wait_file_stable(target, 20, pg)
+
+    if _named_and_saved():
+        return True
+    if adopt_fresh_csv(target, since_ts):
+        print(f"    файл сохранился под именем Mango — перенёс в {target.name}")
+        return target.exists() and target.stat().st_size > 0
+    # Диалог, возможно, показывает ошибку («недопустимое имя»): снимок,
+    # закрыть её и повторить ввод один раз.
+    if save_dialog_present() is True:
+        save_debug_screenshot(pg)
+        pg.press("enter")  # закрыть возможную ошибку диалога
+        time.sleep(1.0)
+        if _named_and_saved():
             return True
-        if attempt == 0:
-            print("    файл не появился за 25 сек — снимок экрана, "
-                  "закрываю возможную ошибку диалога и повторяю ввод пути")
-            save_debug_screenshot(pg)
-            pg.press("enter")  # закрыть «Недопустимое имя файла», если висит
-            time.sleep(1.0)
-    return target.exists() and target.stat().st_size > 0
+        if adopt_fresh_csv(target, since_ts):
+            print(f"    файл сохранился под именем Mango — перенёс в "
+                  f"{target.name}")
+            return target.exists() and target.stat().st_size > 0
+    if wait_file_stable(target, min(int(timeout_sec), 60), pg):
+        return True
+    if adopt_fresh_csv(target, since_ts):
+        print(f"    файл сохранился под именем Mango — перенёс в {target.name}")
+        return target.exists() and target.stat().st_size > 0
+    return False
+
+
+def close_leftover_dialogs(pg) -> bool:
+    """
+    Закрыть висящие окна «Экспорт»/«Сохранение» от прошлого кусочка:
+    окно «Экспорт» Mango оставляет открытым после сохранения, и оно
+    мешает следующему кусочку. True — что-то закрывали.
+    """
+    windows = _uia_windows()
+    if not windows:
+        return False
+    closed = False
+    for win in windows:
+        try:
+            title = (win.window_text() or "").strip()
+        except Exception:
+            continue
+        if title == "Экспорт" or title.startswith("Сохранение"):
+            if title.startswith("Сохранение"):
+                save_debug_screenshot(pg)
+            try:
+                win.close()
+                closed = True
+            except Exception:
+                pass
+    if closed:
+        time.sleep(0.7)
+    if export_dialog_present() is True:
+        pg.press("esc")
+        time.sleep(0.5)
+        closed = True
+    return closed
+
+
+class _TeeStream:
+    """Поток, дублирующий вывод в несколько мест (консоль + файл лога)."""
+
+    def __init__(self, *streams):
+        self._streams = streams
+
+    def write(self, data):
+        for s in self._streams:
+            try:
+                s.write(data)
+            except Exception:
+                pass
+        return len(data) if data else 0
+
+    def flush(self):
+        for s in self._streams:
+            try:
+                s.flush()
+            except Exception:
+                pass
+
+
+def _install_run_log():
+    """Весь вывод запуска — ещё и в debug\\run_<дата_время>.log (UTF-8),
+    чтобы по логу было видно, где именно остановилось."""
+    try:
+        debug_dir = SCRIPT_DIR / "debug"
+        debug_dir.mkdir(parents=True, exist_ok=True)
+        log_path = debug_dir / (
+            "run_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".log")
+        handle = open(log_path, "a", encoding="utf-8")
+        sys.stdout = _TeeStream(sys.stdout, handle)
+        sys.stderr = _TeeStream(sys.stderr, handle)
+        print(f"Лог запуска: {log_path}")
+        return log_path
+    except Exception:
+        return None
+
 
 
 def run_merge(raw_dir: Path, out_dir: Path, cfg: dict):
@@ -1773,111 +2012,118 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
     done = skipped = 0
     try:
         for idx, (d1, d2) in enumerate(chunks, 1):
-            target = raw_dir / chunk_filename(d1, d2)
-            print(f"\n[{idx}/{len(chunks)}] {d1:%d.%m.%Y} — {d2:%d.%m.%Y} "
-                  f"-> {target.name}")
-            if target.exists() and target.stat().st_size > 0 and not force:
-                print("    уже есть, пропускаю (resume)")
-                skipped += 1
-                continue
+            try:
+                target = raw_dir / chunk_filename(d1, d2)
+                print(f"\n[{idx}/{len(chunks)}] {d1:%d.%m.%Y} — {d2:%d.%m.%Y} "
+                      f"-> {target.name}")
+                if target.exists() and target.stat().st_size > 0 and not force:
+                    print("    уже есть, пропускаю (resume)")
+                    skipped += 1
+                    continue
 
-            fill_date(pg, cfg, "date_from", "с", d1)
-            fill_date(pg, cfg, "date_to", "по", d2)
-            save_dates_debug_screenshot(pg, cfg, d1, d2)
-            click_point(pg, cfg, "btn_form", "кнопка «Сформировать»")
-            print(f"    сформировано, жду таблицу {form_wait} сек…")
-            time.sleep(form_wait)
+                if close_leftover_dialogs(pg):
+                    print("    закрыл висящий диалог от прошлого кусочка")
+                fill_date(pg, cfg, "date_from", "с", d1)
+                fill_date(pg, cfg, "date_to", "по", d2)
+                save_dates_debug_screenshot(pg, cfg, d1, d2)
+                click_point(pg, cfg, "btn_form", "кнопка «Сформировать»")
+                print(f"    сформировано, жду таблицу {form_wait} сек…")
+                time.sleep(form_wait)
 
-            click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
-            time.sleep(cfg["export_dialog_wait_sec"])
+                click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
+                time.sleep(cfg["export_dialog_wait_sec"])
 
-            # Запуск экспорта: кнопка по имени (pywinauto) / клик по точке.
-            # Успех: появился диалог сохранения, ИЛИ закрылось окно
-            # «Экспорт» (главный сигнал), ИЛИ изменился пиксель в
-            # окрестности кнопки. Пробел жмём, только если окно «Экспорт»
-            # подтверждённо ещё открыто, — иначе он летит в поле имени
-            # уже открытого диалога сохранения.
-            started = False
-            start_xy = resolve_point(cfg, "btn_start_export")
-            probe_pts = []
-            if start_xy:
-                sx0, sy0 = start_xy
-                probe_pts = [(sx0, sy0), (sx0 - 140, sy0), (sx0 + 140, sy0),
-                             (sx0, sy0 - 120), (sx0 - 140, sy0 - 120),
-                             (sx0 + 140, sy0 - 120), (sx0, sy0 - 240)]
-            before_px = [_pixel_at(pg, x, y) for x, y in probe_pts]
+                # Запуск экспорта: кнопка по имени (pywinauto) / клик по точке.
+                # Успех: появился диалог сохранения, ИЛИ закрылось окно
+                # «Экспорт» (главный сигнал), ИЛИ изменился пиксель в
+                # окрестности кнопки. Пробел жмём, только если окно «Экспорт»
+                # подтверждённо ещё открыто, — иначе он летит в поле имени
+                # уже открытого диалога сохранения.
+                started = False
+                start_xy = resolve_point(cfg, "btn_start_export")
+                probe_pts = []
+                if start_xy:
+                    sx0, sy0 = start_xy
+                    probe_pts = [(sx0, sy0), (sx0 - 140, sy0), (sx0 + 140, sy0),
+                                 (sx0, sy0 - 120), (sx0 - 140, sy0 - 120),
+                                 (sx0 + 140, sy0 - 120), (sx0, sy0 - 240)]
+                before_px = [_pixel_at(pg, x, y) for x, y in probe_pts]
 
-            def _dialog_changed():
-                if not probe_pts:
-                    return False
-                after = [_pixel_at(pg, x, y) for x, y in probe_pts]
-                return _pixels_changed(before_px, after)
+                def _dialog_changed():
+                    if not probe_pts:
+                        return False
+                    after = [_pixel_at(pg, x, y) for x, y in probe_pts]
+                    return _pixels_changed(before_px, after)
 
-            def _export_started():
-                if save_dialog_present() is True:
-                    return True
-                if export_dialog_present() is False:
-                    return True  # окно «Экспорт» закрылось — выгрузка пошла
-                return _dialog_changed()
+                def _export_started():
+                    if save_dialog_present() is True:
+                        return True
+                    if export_dialog_present() is False:
+                        return True  # окно «Экспорт» закрылось — выгрузка пошла
+                    return _dialog_changed()
 
-            if cfg.get("use_enter_for_start_export"):
-                pg.press("enter")
-                time.sleep(2)
-                started = _export_started()
-            for attempt in range(3):
-                if started:
-                    break
-                if try_click_start_export_pywinauto():
-                    print("    кнопка «Начать экспорт» нажата по имени (pywinauto)")
-                else:
-                    click_point(pg, cfg, "btn_start_export",
-                                "кнопка «Начать экспорт»")
-                time.sleep(2)
-                if _export_started():
-                    started = True
-                    break
-                if export_dialog_present() is None \
-                        and save_dialog_present() is None:
-                    # UIA недоступен вовсе: пробел по сфокусированной кнопке.
+                if cfg.get("use_enter_for_start_export"):
+                    pg.press("enter")
+                    time.sleep(2)
+                    started = _export_started()
+                for attempt in range(3):
+                    if started:
+                        break
+                    if try_click_start_export_pywinauto():
+                        print("    кнопка «Начать экспорт» нажата по имени (pywinauto)")
+                    else:
+                        click_point(pg, cfg, "btn_start_export",
+                                    "кнопка «Начать экспорт»")
+                    time.sleep(2)
+                    if _export_started():
+                        started = True
+                        break
+                    if export_dialog_present() is None \
+                            and save_dialog_present() is None:
+                        # UIA недоступен вовсе: пробел по сфокусированной кнопке.
+                        pg.press("space")
+                        time.sleep(1)
+                        started = True
+                        break
+                    # Окно «Экспорт» ещё на экране: пробел по кнопке, проверка ещё раз.
                     pg.press("space")
-                    time.sleep(1)
-                    started = True
-                    break
-                # Окно «Экспорт» ещё на экране: пробел по кнопке, проверка ещё раз.
-                pg.press("space")
-                time.sleep(2)
-                if _export_started():
-                    started = True
-                    break
-                print(f"    диалог экспорта ещё открыт? попытка {attempt + 1}: "
-                      f"снимок в debug и пробую ещё раз")
-                save_debug_screenshot(pg)
-            if not started:
-                raise RuntimeError(
-                    "Диалог экспорта открылся, но выгрузка не запускается: "
-                    "кнопку «Начать экспорт» не удалось нажать. Снимок диалога — "
-                    "в папке debug (save_dialog_*.png). Перекалибруйте кнопку "
-                    "«Начать экспорт» при открытом диалоге экспорта "
-                    "(calibrate.bat) и запустите снова — готовых кусочков нет, "
-                    "работа начнётся с первого.")
-            time.sleep(cfg["save_dialog_wait_sec"] / 2)
+                    time.sleep(2)
+                    if _export_started():
+                        started = True
+                        break
+                    print(f"    диалог экспорта ещё открыт? попытка {attempt + 1}: "
+                          f"снимок в debug и пробую ещё раз")
+                    save_debug_screenshot(pg)
+                if not started:
+                    raise RuntimeError(
+                        "Диалог экспорта открылся, но выгрузка не запускается: "
+                        "кнопку «Начать экспорт» не удалось нажать. Снимок диалога — "
+                        "в папке debug (save_dialog_*.png). Перекалибруйте кнопку "
+                        "«Начать экспорт» при открытом диалоге экспорта "
+                        "(calibrate.bat) и запустите снова — готовых кусочков нет, "
+                        "работа начнётся с первого.")
+                time.sleep(cfg["save_dialog_wait_sec"] / 2)
 
-            # Сохранить под нашим именем в нашу папку (см. save_via_dialog:
-            # без Alt+N, с проверкой; при ошибке диалога — снимок и повтор).
-            saved = save_via_dialog(pg, target, cfg["file_wait_timeout_sec"])
-            if not saved:
-                raise RuntimeError(
-                    f"Файл {target.name} не появился за "
-                    f"{cfg['file_wait_timeout_sec']} сек. Проверьте диалог "
-                    f"сохранения в Mango и увеличьте паузы в config.json "
-                    f"(save_dialog_wait_sec / form_wait_sec), затем повторите "
-                    f"запуск — готовые кусочки пропустятся сами.")
-            rows_count, lo, hi = validate_chunk_file(target, d1, d2)
-            rng = (f", даты в файле {lo:%d.%m.%Y %H:%M}..{hi:%d.%m.%Y %H:%M}"
-                   if lo else "")
-            print(f"    готово: {target.stat().st_size} байт, строк: {rows_count}{rng}")
-            done += 1
-            time.sleep(cfg["between_chunks_sec"])
+                # Сохранить под нашим именем в нашу папку (см. save_via_dialog:
+                # без Alt+N, с проверкой; при ошибке диалога — снимок и повтор).
+                saved = save_via_dialog(pg, target, cfg["file_wait_timeout_sec"])
+                if not saved:
+                    raise RuntimeError(
+                        f"Файл {target.name} не появился за "
+                        f"{cfg['file_wait_timeout_sec']} сек. Проверьте диалог "
+                        f"сохранения в Mango и увеличьте паузы в config.json "
+                        f"(save_dialog_wait_sec / form_wait_sec), затем повторите "
+                        f"запуск — готовые кусочки пропустятся сами.")
+                rows_count, lo, hi = validate_chunk_file(target, d1, d2)
+                rng = (f", даты в файле {lo:%d.%m.%Y %H:%M}..{hi:%d.%m.%Y %H:%M}"
+                       if lo else "")
+                print(f"    готово: {target.stat().st_size} байт, строк: {rows_count}{rng}")
+                done += 1
+                time.sleep(cfg["between_chunks_sec"])
+            except RuntimeError:
+                save_debug_screenshot(pg)
+                print(f"\nОСТАНОВКА на кусочке {idx}/{len(chunks)} ({d1:%d.%m.%Y}—{d2:%d.%m.%Y}). Снимок экрана — в папке debug. Исправьте причину (текст выше) и запустите снова: готовые кусочки пропустятся сами.")
+                raise
     finally:
         if minimized:
             restore_console()
@@ -1896,6 +2142,7 @@ def parse_date_arg(text: str) -> date:
 
 
 def main(argv=None):
+    _install_run_log()
     parser = argparse.ArgumentParser(
         description="Автовыгрузка Истории вызовов Mango по кусочкам + склейка по месяцам")
     parser.add_argument("--calibrate", action="store_true",
