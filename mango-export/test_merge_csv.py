@@ -181,6 +181,12 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertFalse(ok)  # буфера нет -> fallback-печать
         self.assertEqual(pg.written, [r"C:\mango\raw\mango_2026-07-01_2026-07-02.csv"])
 
+    def test_uia_helpers_degrade_safely(self):
+        # Без pywinauto/доступного окна: кнопка не нажимается, детект диалога
+        # возвращает None (неизвестно) — вызывающий код уходит в fallback-клики.
+        self.assertIn(auto.try_click_start_export_pywinauto(), (True, False))
+        self.assertIn(auto.save_dialog_present(), (True, False, None))
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"

@@ -607,7 +607,7 @@ def fill_date(pg, cfg, key, label, d: date):
 
 def save_dates_debug_screenshot(pg, cfg, d1: date, d2: date):
     """
-    Снимок области полей дат перед «Сформировать» — в папку debug\ рядом
+    Снимок области полей дат перед «Сформировать» — в папку debug/ рядом
     со скриптом. Если даты выставились не те, по снимку сразу видно, что
     стояло в полях (и не открылся ли календарь).
     """
@@ -704,6 +704,62 @@ def wait_file_stable(path: Path, timeout_sec: int, pg) -> bool:
     return path.exists() and path.stat().st_size > 0
 
 
+def _uia_windows():
+    """Список top-level окон через pywinauto или None, если недоступен."""
+    try:
+        from pywinauto import Desktop
+        return Desktop(backend="uia").windows()
+    except Exception:
+        return None
+
+
+def try_click_start_export_pywinauto() -> bool:
+    """
+    Нажать «Начать экспорт» по имени через UI Automation (не зависит от
+    позиции кнопки: диалог может быть другого размера/состава кнопок,
+    чем при калибровке). False — не нашлось/недоступно, нужен клик по точке.
+    """
+    windows = _uia_windows()
+    if not windows:
+        return False
+    for win in windows:
+        try:
+            if (win.window_text() or "").strip() != "Экспорт":
+                continue
+            for el in win.descendants():
+                try:
+                    info = el.element_info
+                    if "Начать" in (info.name or "") and \
+                            info.control_type in ("Button", "SplitButton"):
+                        try:
+                            el.click_input()
+                        except Exception:
+                            el.click()
+                        return True
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return False
+
+
+def save_dialog_present():
+    """
+    True/False — виден ли диалог сохранения Windows («Сохранение»);
+    None — проверить не удалось (pywinauto недоступен).
+    """
+    windows = _uia_windows()
+    if windows is None:
+        return None
+    for win in windows:
+        try:
+            if (win.window_text() or "").strip().startswith("Сохранение"):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def run_merge(raw_dir: Path, out_dir: Path, cfg: dict):
     """Финальная склейка в месячные файлы (merge_csv.py рядом со скриптом)."""
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -776,12 +832,53 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
 
             click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
             time.sleep(cfg["export_dialog_wait_sec"])
+
+            # Запуск экспорта: кнопка «Начать экспорт» по имени (pywinauto),
+            # иначе клик по откалиброванной точке, иначе пробел по
+            # сфокусированной кнопке. После каждой попытки проверяем, что
+            # диалог сохранения Windows реально появился, а не кликаем вслепую.
+            started = False
             if cfg.get("use_enter_for_start_export"):
                 pg.press("enter")
-            else:
-                click_point(pg, cfg, "btn_start_export",
-                            "кнопка «Начать экспорт»")
-            time.sleep(cfg["save_dialog_wait_sec"])
+                time.sleep(2)
+                started = save_dialog_present() is not False
+            for attempt in range(3):
+                if started:
+                    break
+                if try_click_start_export_pywinauto():
+                    print("    кнопка «Начать экспорт» нажата по имени (pywinauto)")
+                else:
+                    click_point(pg, cfg, "btn_start_export",
+                                "кнопка «Начать экспорт»")
+                time.sleep(2)
+                present = save_dialog_present()
+                if present is True:
+                    started = True
+                    break
+                if present is None:
+                    # Проверить нечем — пробел по сфокусированной кнопке и дальше.
+                    pg.press("space")
+                    time.sleep(1)
+                    started = True
+                    break
+                pg.press("space")  # диалог ещё открыт: активировать кнопку пробелом
+                time.sleep(2)
+                if save_dialog_present():
+                    started = True
+                    break
+                print(f"    диалог экспорта ещё открыт (попытка {attempt + 1}) — "
+                      f"снимок в debug и пробую ещё раз")
+                save_debug_screenshot(pg)
+            if not started:
+                raise RuntimeError(
+                    "Диалог экспорта открылся, но выгрузка не запускается: "
+                    "кнопку «Начать экспорт» не удалось нажать (точка "
+                    "калибровки, похоже, больше не на кнопке — диалог мог "
+                    "изменить размер/состав кнопок). Снимок диалога — в папке "
+                    "debug (save_dialog_*.png). Перекалибруйте кнопку "
+                    "«Начать экспорт» при открытом диалоге экспорта "
+                    "(calibrate.bat) и запустите снова.")
+            time.sleep(cfg["save_dialog_wait_sec"] / 2)
 
             # Диалог сохранения Windows: фокус в «Имя файла» (Alt+N), вставить
             # полный путь через буфер обмена и Enter. Если диалог ругнулся
