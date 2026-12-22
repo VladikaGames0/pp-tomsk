@@ -159,6 +159,85 @@ class ChunkRangesTest(unittest.TestCase):
         # календарь поля «с» сдвинут на разницу кнопок (400-600 = -200)
         self.assertEqual(cell(cfg, "date_from", date(2026, 7, 2)), (340, 300))
 
+    def test_fill_date_calendar_wrong_value_retries_by_sections(self):
+        # Календарный клик лёг мимо (в поле 20.07 вместо 04.07): fill_date
+        # перечитывает поле, видит несоответствие и повторяет ввод по секциям.
+        class FakePG:
+            def __init__(self):
+                self.written = []
+                self.clicks = []
+            def click(self, x, y):
+                self.clicks.append((x, y))
+            def write(self, text, interval=0.0):
+                self.written.append(text)
+            def press(self, key):
+                pass
+            def hotkey(self, *keys):
+                pass
+
+        cfg = dict(auto.DEFAULT_CONFIG)
+        cfg["date_to"] = {"x": 550, "x_right": 650, "y": 100}
+        cfg["date_to_cal"] = {"x": 680, "y": 100}
+        cfg["date_from_cal"] = {"x": 400, "y": 100}
+        cfg["calendar"] = {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38}
+        orig = (auto.try_set_date_via_uia, auto.read_date_via_uia,
+                auto.popup_looks_open)
+        reads = iter([date(2026, 7, 20), date(2026, 7, 4)])  # мимо -> верно
+        try:
+            auto.try_set_date_via_uia = lambda *a: False
+            auto.read_date_via_uia = lambda cfg_, key_: next(reads)
+            auto.popup_looks_open = lambda pg_, cfg_, key_: False
+            pg = FakePG()
+            auto.fill_date(pg, cfg, "date_to", "по", date(2026, 7, 4))
+            self.assertIn("04", pg.written)  # день допечатан секциями
+        finally:
+            (auto.try_set_date_via_uia, auto.read_date_via_uia,
+             auto.popup_looks_open) = orig
+
+    def test_fill_date_wrong_value_every_time_fails_fast(self):
+        # Поле стабильно читается, но значение не то: остановка с ошибкой
+        # ДО нажатия «Сформировать», а не молчаливая выгрузка чужого периода.
+        class FakePG:
+            def click(self, x, y):
+                pass
+            def write(self, text, interval=0.0):
+                pass
+            def press(self, key):
+                pass
+            def hotkey(self, *keys):
+                pass
+
+        cfg = dict(auto.DEFAULT_CONFIG)
+        cfg["date_to"] = {"x": 550, "x_right": 650, "y": 100}
+        cfg["date_to_cal"] = {"x": 680, "y": 100}
+        cfg["date_from_cal"] = {"x": 400, "y": 100}
+        cfg["calendar"] = {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38}
+        orig = (auto.try_set_date_via_uia, auto.read_date_via_uia,
+                auto.popup_looks_open)
+        try:
+            auto.try_set_date_via_uia = lambda *a: False
+            auto.read_date_via_uia = lambda cfg_, key_: date(2026, 7, 20)
+            auto.popup_looks_open = lambda pg_, cfg_, key_: False
+            with self.assertRaises(RuntimeError) as cm:
+                auto.fill_date(FakePG(), cfg, "date_to", "по", date(2026, 7, 4))
+            self.assertIn("04.07.2026", str(cm.exception))
+            self.assertIn("20.07.2026", str(cm.exception))
+        finally:
+            (auto.try_set_date_via_uia, auto.read_date_via_uia,
+             auto.popup_looks_open) = orig
+
+    def test_parse_field_date_and_uia_degrade(self):
+        self.assertEqual(auto._parse_field_date("04.07.2026"), date(2026, 7, 4))
+        self.assertEqual(auto._parse_field_date("  31.12.2026 "),
+                         date(2026, 12, 31))
+        self.assertIsNone(auto._parse_field_date("2026-07-04"))
+        self.assertIsNone(auto._parse_field_date("99.99.2026"))
+        self.assertIsNone(auto._parse_field_date(None))
+        cfg = {"date_to": {"x": 10, "y": 10}}
+        self.assertIsNone(auto.read_date_via_uia(cfg, "date_to"))
+        self.assertFalse(auto.try_set_date_via_uia(cfg, "date_to",
+                                                   date(2026, 7, 4)))
+
     def test_paste_text_fallback_and_clipboard_api_on_linux(self):
         # Вне Windows буфер недоступен: set/get возвращают False/None без падений,
         # paste_text уходит в печать с клавиатуры (ASCII-пути при этом целы).

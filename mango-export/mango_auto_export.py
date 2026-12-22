@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import re
 import sys
 import time
 from datetime import date, datetime, timedelta
@@ -412,12 +413,134 @@ def _digits_only(text) -> str:
 
 def _read_field_text(pg, x, y):
     """Best-effort перечитать поле даты через Ctrl+A/Ctrl+C (может не сработать)."""
+    set_clipboard_text("")  # Ctrl+C поле может проигнорировать — не верить старому
     pg.click(x, y)
     time.sleep(0.25)
     pg.hotkey("ctrl", "a")
     pg.hotkey("ctrl", "c")
     time.sleep(0.1)
     return get_clipboard_text()
+
+
+DATE_TEXT_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
+
+
+def _parse_field_date(text):
+    """«03.07.2026» из текста поля -> date; None, если даты там нет."""
+    m = DATE_TEXT_RE.search(str(text or ""))
+    if not m:
+        return None
+    try:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return None
+
+
+def _uia_mango_main_window():
+    """Главное окно Mango через UIA (самое большое с MANGO OFFICE в заголовке)."""
+    windows = _uia_windows()
+    if not windows:
+        return None
+    best, best_area = None, -1
+    for win in windows:
+        try:
+            if "MANGO OFFICE" not in (win.window_text() or ""):
+                continue
+            rect = win.rectangle()
+            area = rect.width() * rect.height()
+        except Exception:
+            continue
+        if area > best_area:
+            best, best_area = win, area
+    return best
+
+
+def _uia_date_edit_at(x, y):
+    """
+    (element, дата) поля даты Mango, накрывающего точку (x, y).
+    (None, None) — UIA поле не видит целиком (pywinauto нет / другое окно).
+    """
+    win = _uia_mango_main_window()
+    if win is None:
+        return None, None
+    try:
+        edits = list(win.descendants(control_type="Edit"))
+    except Exception:
+        try:
+            edits = [el for el in win.descendants()
+                     if el.element_info.control_type == "Edit"]
+        except Exception:
+            return None, None
+    fallback = None  # наименьший накрывающий контрол без даты (секция-спинбокс)
+    for el in edits:
+        try:
+            rect = el.rectangle()
+            if not (rect.left <= x <= rect.right
+                    and rect.top <= y <= rect.bottom):
+                continue
+            area = rect.width() * rect.height()
+            parsed = _parse_field_date(el.window_text())
+        except Exception:
+            continue
+        if parsed is not None:
+            return el, parsed
+        if fallback is None or area < fallback[0]:
+            fallback = (area, el)
+    if fallback is not None:
+        return fallback[1], None
+    return None, None
+
+
+def read_date_via_uia(cfg, key):
+    """Дата из поля через UIA, или None (недоступно/поле не видно целиком)."""
+    xy = resolve_point(cfg, key)
+    if xy is None:
+        return None
+    _el, parsed = _uia_date_edit_at(xy[0], xy[1])
+    return parsed
+
+
+def try_set_date_via_uia(cfg, key, d) -> bool:
+    """
+    Задать дату напрямую в UIA-поле и перечитать: True только если в поле
+    легло ровно d. Видит поле целиком — ставим; не видит — не трогаем
+    (вызывающий код уйдёт в клики по секциям/календарю).
+    """
+    xy = resolve_point(cfg, key)
+    if xy is None:
+        return False
+    el, parsed = _uia_date_edit_at(xy[0], xy[1])
+    if el is None or parsed is None:
+        return False
+    text = d.strftime("%d.%m.%Y")
+    try:
+        el.set_focus()
+    except Exception:
+        pass
+    try:
+        el.set_edit_text(text)
+    except Exception:
+        try:
+            el.type_keys("^a")
+            el.type_keys(text)
+        except Exception:
+            return False
+    try:
+        el.type_keys("{Tab}")  # зафиксировать значение секции/поля
+    except Exception:
+        pass
+    return read_date_via_uia(cfg, key) == d
+
+
+def read_date_field(pg, cfg, key):
+    """Best-effort чтение поля даты: сначала UIA, потом буфер. None — не вышло."""
+    parsed = read_date_via_uia(cfg, key)
+    if parsed is not None:
+        return parsed
+    xy = resolve_point(cfg, key)
+    if xy is None or not hasattr(ctypes, "windll"):
+        return None
+    return _parse_field_date(_read_field_text(pg, xy[0], xy[1]))
 
 
 def section_point(cfg: dict, key: str, frac: float):
@@ -499,17 +622,21 @@ def popup_looks_open(pg, cfg: dict, field_key: str) -> bool:
 
 def fill_date(pg, cfg, key, label, d: date):
     """
-    Ввести дату в поле Mango по секциям: клик в центр секции дня -> «ДД»,
-    клик в центр секции месяца -> «ММ», клик в центр секции года -> «ГГГГ».
-    Не зависит от авто-продвижения секций, Home, стрелок и Tab-порядка —
-    именно они давали сбои («февраль» вместо июля, дата «по» = дате «с»).
+    Поставить дату в поле Mango и ПРОВЕРИТЬ результат перечиткой поля.
+    Раньше календарный путь проверки не имел: клик по ячейке улетал
+    мимо (попап не закрылся после прошлого поля / кнопка-календарь —
+    тумблер и второй клик закрывал попап), в поле оставалось чужое
+    число (20.07 вместо 04.07) — и скрипт молча шёл выгружать не тот
+    период. Теперь: не совпало — повтор другим способом; всё равно
+    не совпало (поле читается, но там другое) — падаем ДО «Сформировать».
 
-    Если в конфиге только одна точка (старая калибровка) — fallback:
-    цифры подряд от одной точки, затем вставка текста.
-
-    Перечитать поле через буфер Mango часто не даёт (Ctrl+C игнорируется) —
-    тогда не падаем: правильность периода после экспорта проверит
-    validate_chunk_file() по фактическим датам в файле.
+    Способы по порядку надёжности:
+      0) UIA: задать в поле напрямую и перечитать (если pywinauto видит поле);
+      1) месяц/год по секциям, день — клик по числу в календаре;
+      2) все три секции цифрами по отдельности;
+      3) цифры/вставка в поле целиком (старая одноточечная калибровка).
+    Поле не перечиталось вовсе (Ctrl+C игнорируется, UIA не видит) —
+    не падаем: период проверит validate_chunk_file() по скачанному файлу.
     """
     xy = resolve_point(cfg, key)
     if xy is None:
@@ -518,7 +645,9 @@ def fill_date(pg, cfg, key, label, d: date):
             f"Запустите сначала: python mango_auto_export.py --calibrate")
     expected_digits = d.strftime("%d%m%Y")
     expected_text = d.strftime("%d.%m.%Y")
-    can_verify = hasattr(ctypes, "windll")
+
+    def fmt(actual):
+        return f"{actual:%d.%m.%Y}" if actual else "не читается"
 
     def type_by_sections():
         for frac, digits in ((0.10, d.strftime("%d")),
@@ -530,7 +659,7 @@ def fill_date(pg, cfg, key, label, d: date):
             pg.write(digits, interval=0.05)
             time.sleep(0.1)
         pg.press("tab")
-        time.sleep(0.2)
+        time.sleep(0.3)
 
     def type_all_at_once(mode):
         pg.click(xy[0], xy[1])
@@ -541,22 +670,31 @@ def fill_date(pg, cfg, key, label, d: date):
         else:
             pg.write(expected_digits, interval=0.04)
         pg.press("tab")
+        time.sleep(0.3)
+
+    def verify_known():
+        """(True/False/None, фактическая дата): поле прочитано и совпало /
+        прочитано иное / не прочиталось."""
+        actual = read_date_field(pg, cfg, key)
+        if actual is None:
+            return None, None
+        return actual == d, actual
+
+    def fail_wrong(actual):
+        raise RuntimeError(
+            f"Дата «{label}» не ставится: нужно {expected_text}, "
+            f"а в поле — {fmt(actual)}. «Сформировать» не нажимаю, "
+            f"чтобы не выгрузить чужой период. Перекалибруйте поля дат "
+            f"и сетку календаря (calibrate.bat): окно Mango — как при "
+            f"работе (развёрнуто, масштаб экрана 100%). Готовые кусочки "
+            f"при повторном запуске пропустятся сами.")
+
+    def set_via_calendar():
+        # Закрыть попап, оставшийся от прошлого поля: Mango календарь
+        # по клику в день может не закрывать, и висящий попап перекрывает
+        # ввод следующего поля (клики/цифры уходят в календарь).
+        pg.press("esc")
         time.sleep(0.2)
-
-    def verify():
-        """True — совпало; False — перечиталось и НЕ совпало; None — пусто."""
-        if not can_verify:
-            return None
-        actual = _read_field_text(pg, xy[0], xy[1])
-        if _digits_only(actual) == expected_digits:
-            return True
-        return False if _digits_only(actual) else None
-
-    # Основной путь: месяц/год по секциям (календарь откроется уже на нужном
-    # месяце), затем день — кликом по числу в календаре. Именно так надёжнее:
-    # ввод дня цифрами в этом поле систематически давал чужие числа.
-    if (_has_two_edges(cfg, key) and cfg.get(key + "_cal")
-            and cfg.get("calendar")):
         for frac, digits in ((0.35, d.strftime("%m")), (0.65, d.strftime("%Y"))):
             sx, sy = section_point(cfg, key, frac)
             pg.click(sx, sy)
@@ -566,35 +704,78 @@ def fill_date(pg, cfg, key, label, d: date):
         pg.press("tab")
         time.sleep(0.3)
         bx, by = resolve_point(cfg, key + "_cal")
-        pg.click(bx, by)
-        time.sleep(0.7)
+        # Клик по секции года КАЛЕНДАРЬ мог уже открыть (бывало в практике).
+        # Кнопка календаря — тумблер: клик при открытом попапе его ЗАКРОЕТ,
+        # и клик по ячейке улетит в таблицу под попапом. Смотрим попап:
+        if not popup_looks_open(pg, cfg, key):
+            pg.click(bx, by)
+            time.sleep(0.7)
+        if not popup_looks_open(pg, cfg, key):
+            # Первый клик закрыл попап (тоггл) — открыть снова.
+            pg.click(bx, by)
+            time.sleep(0.7)
         cell = calendar_cell_point(cfg, key, d)
         if cell is not None:
             pg.click(cell[0], cell[1])
-            time.sleep(0.4)
+            time.sleep(0.5)
+        # Попап может остаться открытым — закрыть, чтобы не мешал следующему полю.
         if popup_looks_open(pg, cfg, key):
             pg.press("esc")
             time.sleep(0.3)
+        if popup_looks_open(pg, cfg, key):
+            pg.click(xy[0], xy[1])  # клик в само поле закрывает попап
+            time.sleep(0.3)
+
+    # 0) UIA напрямую: задать в поле и перечитать оттуда же.
+    if try_set_date_via_uia(cfg, key, d):
         print(f"    дата «{label}»: {expected_text} "
-              f"(месяц/год — секции, день — календарь)")
+              f"(задана и проверена через UIA)")
         return
 
+    # 1) Основной путь: месяц/год по секциям, день — клик по календарю.
+    if (_has_two_edges(cfg, key) and cfg.get(key + "_cal")
+            and cfg.get("calendar")):
+        set_via_calendar()
+        result, actual = verify_known()
+        if result is True:
+            print(f"    дата «{label}»: {expected_text} (поле перечиталось верно)")
+            return
+        if result is None:
+            print(f"    дата «{label}»: {expected_text} (месяц/год — секции, "
+                  f"день — календарь; поле не перечиталось, период проверит файл)")
+            return
+        print(f"    дата «{label}»: ожидалось {expected_text}, в поле "
+              f"{fmt(actual)} — повторяю ввод по всем трём секциям")
+        type_by_sections()
+        result, actual = verify_known()
+        if result is True:
+            print(f"    дата «{label}»: {expected_text} (со второй попытки, по секциям)")
+            return
+        if result is None:
+            print(f"    дата «{label}»: {expected_text} (повтор по секциям; "
+                  f"поле больше не перечиталось, период проверит файл)")
+            return
+        fail_wrong(actual)
+
+    # 2) Двухточечная калибровка без календаря: все секции цифрами.
     if _has_two_edges(cfg, key):
         type_by_sections()
-        result = verify()
-        if result is False:      # поле перечиталось, но значение не то — ещё раз
+        result, actual = verify_known()
+        if result is False:
             type_by_sections()
-            result = verify()
+            result, actual = verify_known()
+        if result is False:
+            fail_wrong(actual)
         if result is None:
             print(f"    дата «{label}»: поле не перечиталось (пусто), "
                   f"продолжаю — период проверю по файлу после экспорта")
         return
 
-    # Fallback для старой одноточечной калибровки.
+    # 3) Fallback для старой одноточечной калибровки.
     unverified = 0
     for mode in ("digits", "paste"):
         type_all_at_once(mode)
-        result = verify()
+        result, _actual = verify_known()
         if result is True:
             return
         if result is None:
