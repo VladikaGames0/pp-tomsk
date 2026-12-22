@@ -354,6 +354,37 @@ class ChunkRangesTest(unittest.TestCase):
     def test_close_leftover_no_uia(self):
         self.assertFalse(auto.close_leftover_dialogs(object()))
 
+    def test_close_leftover_with_stub_window(self):
+        wins = []
+
+        class _Win:
+            def __init__(self, title):
+                self._title = title
+                self.closed = False
+
+            def window_text(self):
+                return self._title
+
+            def close(self):
+                self.closed = True
+                wins.remove(self)
+
+        class _PG:
+            def press(self, key):
+                pass
+
+        win = _Win("Экспорт")
+        wins.append(win)
+        orig = auto._uia_windows
+        auto._uia_windows = lambda: list(wins)
+        try:
+            self.assertEqual(auto._top_level_titles(), {"Экспорт"})
+            self.assertTrue(auto.close_leftover_dialogs(_PG()))
+            self.assertTrue(win.closed)
+            self.assertEqual(auto._top_level_titles(), set())
+        finally:
+            auto._uia_windows = orig
+
     def test_tee_stream(self):
         import io
         a, b = io.StringIO(), io.StringIO()

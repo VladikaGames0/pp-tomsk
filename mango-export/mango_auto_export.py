@@ -1885,37 +1885,119 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
     return False
 
 
+def _top_level_titles(windows=None):
+    """Заголовки всех top-level окон (детект «появилось новое окно»)."""
+    if windows is None:
+        windows = _uia_windows()
+    titles = set()
+    for win in windows or []:
+        try:
+            title = (win.window_text() or "").strip()
+            if title:
+                titles.add(title)
+        except Exception:
+            continue
+    return titles
+
+
+def _post_wm_close(hwnd) -> bool:
+    """WM_CLOSE окну через Win32 (pywinauto close() Qt-окно может проигнорировать)."""
+    try:
+        return bool(ctypes.windll.user32.PostMessageW(int(hwnd), 0x0010, 0, 0))
+    except Exception:
+        return False
+
+
+def _close_one_window(win, pg, title: str):
+    """
+    Закрыть одно окно всеми способами; возвращает имя сработавшего
+    способа или None. После каждого способа проверяем, что окно исчезло.
+    """
+    is_save = title.startswith("Сохранение")
+
+    def _present() -> bool:
+        for t in _top_level_titles():
+            if t.startswith("Сохранение") if is_save else t == title:
+                return True
+        return False
+
+    # 1) pywinauto close()
+    try:
+        win.close()
+    except Exception:
+        pass
+    time.sleep(0.3)
+    if not _present():
+        return "close() pywinauto"
+    # 2) WM_CLOSE напрямую окну
+    try:
+        hwnd = win.element_info.handle
+    except Exception:
+        hwnd = None
+    if hwnd and _post_wm_close(hwnd):
+        time.sleep(0.3)
+        if not _present():
+            return "WM_CLOSE"
+    # 3) кнопка «Закрыть» в заголовке окна через UIA
+    try:
+        for el in win.descendants(control_type="Button"):
+            try:
+                info = el.element_info
+                if (info.name or "").strip() in ("Close", "Закрыть") or \
+                        (info.automation_id or "") == "Close":
+                    try:
+                        el.click_input()
+                    except Exception:
+                        el.click()
+                    time.sleep(0.3)
+                    if not _present():
+                        return "кнопка «Закрыть»"
+                    break
+            except Exception:
+                continue
+    except Exception:
+        pass
+    # 4) фокус на окно + Esc
+    try:
+        win.set_focus()
+    except Exception:
+        pass
+    pg.press("esc")
+    time.sleep(0.3)
+    if not _present():
+        return "Esc"
+    return None
+
+
 def close_leftover_dialogs(pg) -> bool:
     """
     Закрыть висящие окна «Экспорт»/«Сохранение» от прошлого кусочка:
     окно «Экспорт» Mango оставляет открытым после сохранения, и оно
-    мешает следующему кусочку. True — что-то закрывали.
+    мешает следующему кусочку. Закрываем всеми способами с проверкой.
+    True — хоть одно окно закрылось.
     """
     windows = _uia_windows()
     if not windows:
         return False
     closed = False
-    for win in windows:
+    for win in list(windows):
         try:
             title = (win.window_text() or "").strip()
         except Exception:
             continue
-        if title == "Экспорт" or title.startswith("Сохранение"):
-            if title.startswith("Сохранение"):
-                save_debug_screenshot(pg)
-            try:
-                win.close()
-                closed = True
-            except Exception:
-                pass
-    if closed:
-        time.sleep(0.7)
-    if export_dialog_present() is True:
-        pg.press("esc")
-        time.sleep(0.5)
-        closed = True
+        if title != "Экспорт" and not title.startswith("Сохранение"):
+            continue
+        if title.startswith("Сохранение"):
+            save_debug_screenshot(pg)
+        method = _close_one_window(win, pg, title)
+        if method:
+            print(f"    закрыл окно «{title}» ({method})")
+            closed = True
+        else:
+            print(f"    НЕ смог закрыть окно «{title}» — осталось на экране, "
+                  f"продолжаю так")
+            save_debug_screenshot(pg)
     return closed
-
 
 class _TeeStream:
     """Поток, дублирующий вывод в несколько мест (консоль + файл лога)."""
@@ -2048,6 +2130,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                                  (sx0, sy0 - 120), (sx0 - 140, sy0 - 120),
                                  (sx0 + 140, sy0 - 120), (sx0, sy0 - 240)]
                 before_px = [_pixel_at(pg, x, y) for x, y in probe_pts]
+                before_titles = _top_level_titles()
 
                 def _dialog_changed():
                     if not probe_pts:
@@ -2060,6 +2143,8 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                         return True
                     if export_dialog_present() is False:
                         return True  # окно «Экспорт» закрылось — выгрузка пошла
+                    if _top_level_titles() - before_titles:
+                        return True  # появилось новое окно (диалог сохранения)
                     return _dialog_changed()
 
                 if cfg.get("use_enter_for_start_export"):
