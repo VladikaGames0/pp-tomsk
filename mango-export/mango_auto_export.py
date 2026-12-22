@@ -1541,7 +1541,30 @@ def save_dialog_present():
         return None
     for win in windows:
         try:
-            if (win.window_text() or "").strip().startswith("Сохранение"):
+            title = (win.window_text() or "").strip()
+            if title.startswith("Сохранение"):
+                return True
+            if win.element_info.class_name == "#32770" and "Сохран" in title:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def export_dialog_present():
+    """
+    True/False — открыто ли окно «Экспорт» Mango; None — неизвестно.
+    Главный сигнал запуска выгрузки: окно «Экспорт» ЗАКРЫЛОСЬ.
+    (Раньше детект смотрел только заголовок диалога сохранения и одну
+    точку-пиксель: диалог сохранения уже открылся, а скрипт жал пробел
+    и кликал по нему, думая, что «Начать экспорт» не нажалась.)
+    """
+    windows = _uia_windows()
+    if windows is None:
+        return None
+    for win in windows:
+        try:
+            if (win.window_text() or "").strip() == "Экспорт":
                 return True
         except Exception:
             continue
@@ -1561,6 +1584,13 @@ def _pixel_at(pg, x, y):
         return pg.screenshot(region=(int(x), int(y), 1, 1)).getpixel((0, 0))
     except Exception:
         return None
+
+
+def _pixels_changed(before, after) -> bool:
+    """Хоть один пиксель из списка изменился заметно?"""
+    if not before or not after or len(before) != len(after):
+        return False
+    return any(_pixel_diff(a, b) > 30 for a, b in zip(before, after))
 
 
 def _pixel_diff(a, b) -> int:
@@ -1761,26 +1791,39 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
             click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
             time.sleep(cfg["export_dialog_wait_sec"])
 
-            # Запуск экспорта: кнопка по имени (pywinauto) / клик по точке /
-            # пробел по сфокусированной кнопке. Успех проверяем тремя способами:
-            # pywinauto видит диалог сохранения, ИЛИ пиксель в точке кнопки
-            # изменился (диалог экспорта сменился диалогом сохранения —
-            # работает, даже если pywinauto этот диалог не видит: пробел
-            # по открытому диалогу сохранения стирает имя файла!).
+            # Запуск экспорта: кнопка по имени (pywinauto) / клик по точке.
+            # Успех: появился диалог сохранения, ИЛИ закрылось окно
+            # «Экспорт» (главный сигнал), ИЛИ изменился пиксель в
+            # окрестности кнопки. Пробел жмём, только если окно «Экспорт»
+            # подтверждённо ещё открыто, — иначе он летит в поле имени
+            # уже открытого диалога сохранения.
             started = False
             start_xy = resolve_point(cfg, "btn_start_export")
-            before_px = _pixel_at(pg, start_xy[0], start_xy[1]) if start_xy else None
+            probe_pts = []
+            if start_xy:
+                sx0, sy0 = start_xy
+                probe_pts = [(sx0, sy0), (sx0 - 140, sy0), (sx0 + 140, sy0),
+                             (sx0, sy0 - 120), (sx0 - 140, sy0 - 120),
+                             (sx0 + 140, sy0 - 120), (sx0, sy0 - 240)]
+            before_px = [_pixel_at(pg, x, y) for x, y in probe_pts]
 
             def _dialog_changed():
-                if before_px is None or start_xy is None:
+                if not probe_pts:
                     return False
-                return _pixel_diff(_pixel_at(pg, start_xy[0], start_xy[1]),
-                                   before_px) > 30
+                after = [_pixel_at(pg, x, y) for x, y in probe_pts]
+                return _pixels_changed(before_px, after)
+
+            def _export_started():
+                if save_dialog_present() is True:
+                    return True
+                if export_dialog_present() is False:
+                    return True  # окно «Экспорт» закрылось — выгрузка пошла
+                return _dialog_changed()
 
             if cfg.get("use_enter_for_start_export"):
                 pg.press("enter")
                 time.sleep(2)
-                started = save_dialog_present() is True or _dialog_changed()
+                started = _export_started()
             for attempt in range(3):
                 if started:
                     break
@@ -1790,22 +1833,23 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                     click_point(pg, cfg, "btn_start_export",
                                 "кнопка «Начать экспорт»")
                 time.sleep(2)
-                present = save_dialog_present()
-                if present is True or _dialog_changed():
+                if _export_started():
                     started = True
                     break
-                if present is None:
-                    # Проверить нечем — пробел по сфокусированной кнопке и дальше.
+                if export_dialog_present() is None \
+                        and save_dialog_present() is None:
+                    # UIA недоступен вовсе: пробел по сфокусированной кнопке.
                     pg.press("space")
                     time.sleep(1)
                     started = True
                     break
-                pg.press("space")  # диалог экспорта ещё открыт: активировать кнопку
+                # Окно «Экспорт» ещё на экране: пробел по кнопке, проверка ещё раз.
+                pg.press("space")
                 time.sleep(2)
-                if save_dialog_present() is True or _dialog_changed():
+                if _export_started():
                     started = True
                     break
-                print(f"    диалог экспорта ещё закрыт? попытка {attempt + 1}: "
+                print(f"    диалог экспорта ещё открыт? попытка {attempt + 1}: "
                       f"снимок в debug и пробую ещё раз")
                 save_debug_screenshot(pg)
             if not started:

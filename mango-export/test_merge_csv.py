@@ -295,6 +295,7 @@ class ChunkRangesTest(unittest.TestCase):
         # возвращает None (неизвестно) — вызывающий код уходит в fallback-клики.
         self.assertIn(auto.try_click_start_export_pywinauto(), (True, False))
         self.assertIn(auto.save_dialog_present(), (True, False, None))
+        self.assertIn(auto.export_dialog_present(), (True, False, None))
 
     def test_filename_field_ok_and_uia_setter_degrades(self):
         from pathlib import Path as P
@@ -313,6 +314,15 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertEqual(auto._pixel_diff((10, 10, 10), (12, 9, 11)), 2)
         self.assertEqual(auto._pixel_diff(None, (0, 0, 0)), 0)
         self.assertEqual(auto._pixel_diff((0, 0, 0, 255), (0, 0, 0)), 0)
+
+    def test_pixels_changed(self):
+        a = [(240, 120, 30)] * 7
+        self.assertFalse(auto._pixels_changed(a, [(240, 120, 30)] * 7))
+        b = [(240, 120, 30)] * 3 + [(10, 10, 10)] + [(240, 120, 30)] * 3
+        self.assertTrue(auto._pixels_changed(a, b))
+        self.assertFalse(auto._pixels_changed(a, [(240, 120, 30)] * 3))
+        self.assertFalse(auto._pixels_changed([], []))
+        self.assertFalse(auto._pixels_changed(None, a))
 
     def test_assemble_section_date(self):
         self.assertEqual(auto._assemble_section_date(["03", "07", "2026"]),
