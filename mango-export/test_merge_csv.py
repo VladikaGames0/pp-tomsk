@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Тесты склейки и планирования кусочков. Запуск: python -m unittest -v"""
+
+import csv
+import io
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import merge_csv
+import mango_auto_export as auto
+
+HEADER = [
+    "Направление", "Запись разговора", "Поступил в компанию",
+    "Поступил на группу", "Группа", "Длительность",
+    "Кто звонил", "Телефон (Кто звонил)", "Кому звонил", "Куда звонил",
+]
+
+
+def write_chunk(path, rows, header=HEADER, encoding="cp1251", delimiter=";"):
+    with open(path, "w", encoding=encoding, newline="") as fh:
+        writer = csv.writer(fh, delimiter=delimiter, lineterminator="\r\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def read_out(path):
+    text = path.read_bytes().decode("cp1251")
+    rows = list(csv.reader(io.StringIO(text), delimiter=";"))
+    return rows[0], rows[1:]
+
+
+def row(dt, phone="79150000001", extra=""):
+    return ["Входящий внешний", "Есть", dt, dt, "Voxys MK", "00:01:00",
+            "Абонент", phone, "Сотрудник Тест", extra]
+
+
+class ParseDtTest(unittest.TestCase):
+    def test_mango_raw_format(self):
+        dt = merge_csv.parse_dt("05.07.2026 08:50")
+        self.assertEqual((dt.year, dt.month, dt.day, dt.hour, dt.minute),
+                         (2026, 7, 5, 8, 50))
+
+    def test_excel_resaved_format(self):
+        dt = merge_csv.parse_dt("01.07.2026 8:30")
+        self.assertEqual((dt.hour, dt.minute), (8, 30))
+
+    def test_with_seconds_and_date_only(self):
+        self.assertEqual(merge_csv.parse_dt("05.07.2026 08:50:31").second, 31)
+        self.assertEqual(merge_csv.parse_dt("05.07.2026").day, 5)
+
+    def test_garbage_returns_none(self):
+        self.assertIsNone(merge_csv.parse_dt(""))
+        self.assertIsNone(merge_csv.parse_dt("не дата"))
+        self.assertIsNone(merge_csv.parse_dt(None))
+
+
+class ChunkRangesTest(unittest.TestCase):
+    def test_two_day_tiling_july(self):
+        chunks = auto.chunk_ranges(date(2026, 7, 1), date(2026, 7, 31), 2)
+        self.assertEqual(len(chunks), 16)
+        self.assertEqual(chunks[0], (date(2026, 7, 1), date(2026, 7, 2)))
+        self.assertEqual(chunks[-1], (date(2026, 7, 31), date(2026, 7, 31)))
+        # без перекрытий и без дырок
+        covered = []
+        for d1, d2 in chunks:
+            cur = d1
+            while cur <= d2:
+                covered.append(cur)
+                cur += __import__("datetime").timedelta(days=1)
+        self.assertEqual(covered[0], date(2026, 7, 1))
+        self.assertEqual(covered[-1], date(2026, 7, 31))
+        self.assertEqual(len(covered), len(set(covered)))
+
+    def test_cross_month_with_clamp(self):
+        chunks = auto.chunk_ranges(date(2026, 7, 30), date(2026, 8, 2), 2)
+        self.assertEqual(chunks, [(date(2026, 7, 30), date(2026, 7, 31)),
+                                  (date(2026, 8, 1), date(2026, 8, 2))])
+        self.assertEqual(auto.chunk_filename(*chunks[0]),
+                         "История_вызовов_2026-07-30_2026-07-31.csv")
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            auto.chunk_ranges(date(2026, 8, 2), date(2026, 8, 1), 2)
+        with self.assertRaises(ValueError):
+            auto.chunk_ranges(date(2026, 8, 1), date(2026, 8, 2), 0)
+
+
+class MergeCsvTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.raw = Path(self.tmp.name) / "raw"
+        self.raw.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_merge_months_dedup_sort_and_missing_days(self):
+        quoted = 'ул. Ленина; д. 5\nкв. 1'  # разделитель и перенос внутри поля
+        rows1 = [
+            row("05.07.2026 09:00", "79150000002"),
+            row("05.07.2026 08:50", "79150000001", extra=quoted),
+            row("07.07.2026 10:00", "79150000003"),
+        ]
+        rows2 = [  # второй кусочек: дубль + август
+            row("05.07.2026 08:50", "79150000001", extra=quoted),
+            row("01.08.2026 09:15", "79150000004"),
+        ]
+        write_chunk(self.raw / "История_вызовов_05_07_2026_18_08.csv", rows1)
+        write_chunk(self.raw / "История_вызовов_07_07_2026_18_09.csv", rows2)
+
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+
+        july = self.raw / "merged" / "История_вызовов_2026-07.csv"
+        august = self.raw / "merged" / "История_вызовов_2026-08.csv"
+        self.assertTrue(july.exists() and august.exists())
+
+        header, jrows = read_out(july)
+        self.assertEqual(header, HEADER)          # заголовок ровно один
+        self.assertEqual(len(jrows), 3)           # дубль убран
+        self.assertEqual(stats["duplicates_skipped"], 1)
+        self.assertEqual(jrows[0][2], "05.07.2026 08:50")    # сортировка
+        self.assertEqual(jrows[1][2], "05.07.2026 09:00")
+        self.assertEqual(jrows[0][9], quoted)     # кавычки/перенос целы
+        _, arows = read_out(august)
+        self.assertEqual(len(arows), 1)
+
+        # 06.07 внутри периода есть только 05 и 07 -> день отмечен пропущенным
+        self.assertEqual(stats["months"]["2026-07"]["missing_days"],
+                         ["2026-07-06"])
+        self.assertEqual(stats["months"]["2026-08"]["rows"], 1)
+
+    def test_excel_style_dates_grouped(self):
+        write_chunk(self.raw / "excel.csv",
+                    [row("05.08.2026 8:05", "79150000009")])
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+        self.assertEqual(stats["months"]["2026-08"]["rows"], 1)
+
+    def test_header_reordered_between_files(self):
+        order = list(reversed(range(len(HEADER))))
+        shuffled_header = [HEADER[i] for i in order]
+        base = row("05.07.2026 08:50", "79150000001")
+        shuffled = [base[i] for i in order]
+        write_chunk(self.raw / "a.csv", [base])
+        write_chunk(self.raw / "b.csv", [shuffled], header=shuffled_header)
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+        _, rows = read_out(self.raw / "merged" / "История_вызовов_2026-07.csv")
+        self.assertEqual(rows, [base])  # значения легли по именам столбцов
+
+    def test_idempotent_rerun_with_out_inside_source(self):
+        write_chunk(self.raw / "a.csv", [row("05.07.2026 08:50")])
+        merge_csv.merge_folder(self.raw, log=lambda *a: None)
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+        self.assertEqual(stats["total_rows"], 1)  # merged/ не пересчитывается
+
+    def test_idempotent_rerun_with_out_equal_source(self):
+        write_chunk(self.raw / "a.csv", [row("05.07.2026 08:50")])
+        merge_csv.merge_folder(self.raw, out_dir=self.raw, log=lambda *a: None)
+        stats = merge_csv.merge_folder(self.raw, out_dir=self.raw,
+                                       log=lambda *a: None)
+        self.assertEqual(stats["total_rows"], 1)
+
+    def test_unknown_date_goes_to_separate_file(self):
+        write_chunk(self.raw / "a.csv",
+                    [row("05.07.2026 08:50"), row("???", "79150000007")])
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+        self.assertEqual(stats["unknown_rows"], 1)
+        self.assertTrue(
+            (self.raw / "merged" / "История_вызовов_без_даты.csv").exists())
+
+    def test_empty_and_header_only_files_tolerated(self):
+        (self.raw / "empty.csv").write_bytes(b"")
+        write_chunk(self.raw / "header_only.csv", [])
+        write_chunk(self.raw / "a.csv", [row("05.07.2026 08:50")])
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+        self.assertEqual(stats["total_rows"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

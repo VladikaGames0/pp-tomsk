@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Полностью автоматическая выгрузка «Истории вызовов» Mango Office за период.
+
+Mango не формирует отчёт за большой период (ошибка), поэтому скрипт сам —
+мышью и клавиатурой — повторяет ваши ручные действия для каждого кусочка
+по 2 дня: ставит даты «с»/«по» -> «Сформировать» -> «Экспорт в CSV» ->
+«Начать экспорт» -> сохраняет файл. В конце склеивает всё в один CSV на
+месяц (логика — merge_csv.py).
+
+Запуск (Windows):
+    1) pip install -r requirements.txt
+    2) python mango_auto_export.py --calibrate   # один раз: показать скрипту,
+                                                  # где кнопки (навести мышь)
+    3) python mango_auto_export.py --start 2026-07-01 --end 2026-09-30
+
+Или просто двойной клик по run_auto_export.bat.
+
+Предпроверка без кликов:  --dry-run (печатает план кусочков).
+Только склейка уже скачанных файлов:  --merge-only
+
+ВАЖНО:
+- Mango должен быть открыт, на экране «История вызовов», окно развёрнуто.
+- Пока скрипт работает — не трогать мышь и клавиатуру. Аварийный выход:
+  увести мышь в угол экрана (pyautogui FAILSAFE) или Ctrl+C в консоли.
+  Прерванный запуск можно повторить: готовые кусочки пропускаются.
+- Один раз вручную сделайте экспорт в Mango, чтобы приложение запомнило
+  настройки диалога: CSV, кодировка Windows-1251, разделитель «;»,
+  формат даты ДД.ММ.ГГГГ и нужный набор полей. Скрипт эти настройки не меняет.
+- Распакуйте папку скриптов в путь БЕЗ кириллицы и пробелов, например
+  C:\\mango-export\\ — так надёжнее при вводе пути в диалоге сохранения.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import sys
+import time
+from datetime import date, timedelta
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = SCRIPT_DIR / "config.json"
+
+DEFAULT_CONFIG = {
+    # Координаты ставит --calibrate. Формат: {"x":..,"y":..,
+    # "rel_x":0..1,"rel_y":0..1} — rel_* относительно окна Mango,
+    # чтобы клики не сбивались при сдвиге окна.
+    "date_from": None,
+    "date_to": None,
+    "btn_form": None,
+    "btn_export_csv": None,
+    "btn_start_export": None,
+    # Если кнопка «Начать экспорт» — кнопка по умолчанию в диалоге:
+    "use_enter_for_start_export": False,
+    # Как вводить дату: "digits" (05072026) надёжнее для QDateEdit Mango.
+    "date_input_mode": "digits",
+    "form_wait_sec": 10,        # пауза после «Сформировать» (загрузка таблицы)
+    "export_dialog_wait_sec": 3,  # пауза после «Экспорт в CSV»
+    "save_dialog_wait_sec": 4,    # пауза до ввода имени файла
+    "between_chunks_sec": 2,
+    "file_wait_timeout_sec": 180,
+    "chunk_days": 2,
+    "folder": "raw",            # сырые кусочки по 2 дня
+    "out": "merged",            # собранные файлы по месяцам
+    "merge_encoding": "cp1251",
+}
+
+
+# --------------------------------------------------------------------------
+# Чистая логика (без GUI) — покрыта тестами
+# --------------------------------------------------------------------------
+
+def chunk_ranges(start: date, end: date, days: int):
+    """Период -> список кусочков [с, по] по `days` дней включительно, без overlap."""
+    if days < 1:
+        raise ValueError("chunk_days должен быть >= 1")
+    if end < start:
+        raise ValueError("Дата окончания раньше даты начала")
+    out = []
+    cur = start
+    while cur <= end:
+        chunk_end = min(cur + timedelta(days=days - 1), end)
+        out.append((cur, chunk_end))
+        cur = chunk_end + timedelta(days=1)
+    return out
+
+
+def chunk_filename(d1: date, d2: date) -> str:
+    return f"История_вызовов_{d1:%Y-%m-%d}_{d2:%Y-%m-%d}.csv"
+
+
+def resolve_dir(value) -> Path:
+    """Папка из конфига/аргумента: относительный путь — от папки скрипта."""
+    p = Path(value)
+    return p if p.is_absolute() else SCRIPT_DIR / p
+
+
+def load_config(create=False) -> dict:
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_PATH.exists():
+        try:
+            cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+        except (ValueError, OSError) as exc:
+            print(f"! Не смог прочитать config.json ({exc}), беру значения по умолчанию")
+    elif create:
+        save_config(cfg)
+    return cfg
+
+
+def save_config(cfg: dict):
+    CONFIG_PATH.write_text(
+        json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# --------------------------------------------------------------------------
+# GUI-хелперы (pyautogui импортируется лениво: --dry-run работает без него)
+# --------------------------------------------------------------------------
+
+_gui = None
+
+
+def gui():
+    global _gui
+    if _gui is None:
+        try:
+            import pyautogui
+        except ImportError:
+            print("Не установлен pyautogui. Выполните:\n"
+                  "    pip install -r requirements.txt")
+            raise SystemExit(2)
+        pyautogui.FAILSAFE = True   # мышь в угол экрана = экстренный стоп
+        pyautogui.PAUSE = 0.1
+        _gui = pyautogui
+    return _gui
+
+
+def window_rect():
+    """Прямоугольник главного окна Mango (если доступен через pywinauto)."""
+    try:
+        from pywinauto import Desktop
+        win = Desktop(backend="uia").window(title_re=".*MANGO OFFICE.*")
+        rect = win.rectangle()
+        if rect.width() > 0 and rect.height() > 0:
+            return rect
+    except Exception:
+        pass
+    return None
+
+
+def resolve_point(cfg: dict, key: str):
+    """Точка из конфига -> абсолютные (x, y) с учётом текущего окна Mango."""
+    point = cfg.get(key)
+    if not point:
+        return None
+    if isinstance(point, (list, tuple)):
+        return int(point[0]), int(point[1])
+    rect = window_rect() if ("rel_x" in point and "rel_y" in point) else None
+    if rect is not None:
+        x = rect.left + point["rel_x"] * rect.width()
+        y = rect.top + point["rel_y"] * rect.height()
+        return int(x), int(y)
+    return int(point["x"]), int(point["y"])
+
+
+def click_point(pg, cfg, key, label):
+    xy = resolve_point(cfg, key)
+    if xy is None:
+        raise RuntimeError(
+            f"В config.json не задана точка «{label}». "
+            f"Запустите сначала: python mango_auto_export.py --calibrate")
+    pg.click(xy[0], xy[1])
+
+
+def set_clipboard_text(text: str) -> bool:
+    """Положить текст в буфер обмена Windows (надёжно вводит кириллицу)."""
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        if not user32.OpenClipboard(None):
+            return False
+        try:
+            user32.EmptyClipboard()
+            data = (text + "\0").encode("utf-16-le")
+            handle = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+            if not handle:
+                return False
+            locked = kernel32.GlobalLock(handle)
+            if not locked:
+                return False
+            ctypes.memmove(locked, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            return bool(user32.SetClipboardData(13, handle))  # CF_UNICODETEXT
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return False
+
+
+def paste_text(pg, text: str):
+    """Вставить текст в диалог сохранения windows через буфер обмена."""
+    if set_clipboard_text(text):
+        pg.hotkey("ctrl", "v")
+    else:  # запасной вариант: прямая печать (кириллица зависит от раскладки)
+        pg.write(text, interval=0.02)
+
+
+def countdown_capture(pg, label: str, seconds: int = 3):
+    """Тикающие секунды, пока пользователь наводит мышь на нужное место."""
+    print(f"\n>>> Наведите мышь на: {label}")
+    for i in range(seconds, 0, -1):
+        print(f"    {i}…", end="\r", flush=True)
+        time.sleep(1)
+    pos = pg.position()
+    print(f"    запомнил: x={pos.x}, y={pos.y}          ")
+    return pos
+
+
+def make_point(pos, rect=None):
+    point = {"x": int(pos.x), "y": int(pos.y)}
+    if rect is not None:
+        point["rel_x"] = round((pos.x - rect.left) / rect.width(), 5)
+        point["rel_y"] = round((pos.y - rect.top) / rect.height(), 5)
+    return point
+
+
+def calibrate(cfg: dict):
+    pg = gui()
+    print("КАЛИБРОВКА. Откройте Mango на экране «История вызовов», "
+          "окно — как обычно (лучше развёрнуто).")
+    print("Для каждой позиции у вас будет 3 секунды навести мышь.")
+    steps = [
+        ("date_from", "поле даты «с» (левая дата периода)"),
+        ("date_to", "поле даты «по» (правая дата периода)"),
+        ("btn_form", "оранжевая кнопка «Сформировать»"),
+        ("btn_export_csv", "кнопка «Экспорт в CSV» внизу слева"),
+    ]
+    for key, label in steps:
+        pos = countdown_capture(pg, label)
+        cfg[key] = make_point(pos, window_rect())
+
+    print("\n>>> Теперь вручную нажмите «Экспорт в CSV» внизу — откроется "
+          "диалог экспорта. У вас 10 секунд.")
+    for i in range(10, 0, -1):
+        print(f"    {i}…", end="\r", flush=True)
+        time.sleep(1)
+    pos = countdown_capture(pg, "кнопку «Начать экспорт» в диалоге")
+    cfg["btn_start_export"] = make_point(pos, window_rect())
+    pg.press("esc")  # закрыть диалог экспорта, ничего не выгружая
+
+    save_config(cfg)
+    print(f"\nГотово, сохранено в {CONFIG_PATH}")
+    print("Теперь запуск: python mango_auto_export.py "
+          "--start 2026-07-01 --end 2026-09-30")
+    return 0
+
+
+def fill_date(pg, cfg, key, label, d: date):
+    click_point(pg, cfg, key, label)
+    pg.hotkey("ctrl", "a")
+    if cfg.get("date_input_mode") == "text":
+        pg.write(d.strftime("%d.%m.%Y"), interval=0.03)
+    else:  # digits: 05072026 — QDateEdit заполняет секции сам
+        pg.write(d.strftime("%d%m%Y"), interval=0.03)
+
+
+def wait_file_stable(path: Path, timeout_sec: int, pg) -> bool:
+    """Ждём, пока файл появится и перестанет расти (Mango дописал его)."""
+    deadline = time.time() + timeout_sec
+    last_size = -1
+    stable_checks = 0
+    while time.time() < deadline:
+        if path.exists():
+            size = path.stat().st_size
+            if size > 0 and size == last_size:
+                stable_checks += 1
+                if stable_checks >= 2:
+                    return True
+            else:
+                stable_checks = 0
+            last_size = size
+        time.sleep(1)
+    return path.exists() and path.stat().st_size > 0
+
+
+def run_merge(raw_dir: Path, out_dir: Path, cfg: dict):
+    """Финальная склейка в месячные файлы (merge_csv.py рядом со скриптом)."""
+    sys.path.insert(0, str(SCRIPT_DIR))
+    import merge_csv
+    print("\nСобираю месячные файлы из всех кусочков…")
+    stats = merge_csv.merge_folder(
+        raw_dir, out_dir=out_dir,
+        encoding=cfg.get("merge_encoding", "cp1251"))
+    print(merge_csv.render_report(stats))
+    return stats
+
+
+def run_export(cfg: dict, start: date, end: date, chunk_days: int,
+               raw_dir: Path, out_dir: Path, form_wait=None, force=False):
+    pg = gui()
+    chunks = chunk_ranges(start, end, chunk_days)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    form_wait = cfg["form_wait_sec"] if form_wait is None else form_wait
+
+    print(f"Период {start:%d.%m.%Y} — {end:%d.%m.%Y}: "
+          f"{len(chunks)} кусочк(ов) по {chunk_days} дн.")
+    print(f"Сырьё: {raw_dir}\nМесячные файлы: {out_dir}")
+    print("\nЧерез 5 секунд начну. Не трогайте мышь и клавиатуру!\n"
+          "Стоп: мышь в угол экрана или Ctrl+C.")
+    for i in range(5, 0, -1):
+        print(f"    {i}…", end="\r", flush=True)
+        time.sleep(1)
+    print("    Поехали.          ")
+
+    done = skipped = 0
+    for idx, (d1, d2) in enumerate(chunks, 1):
+        target = raw_dir / chunk_filename(d1, d2)
+        print(f"\n[{idx}/{len(chunks)}] {d1:%d.%m.%Y} — {d2:%d.%m.%Y} "
+              f"-> {target.name}")
+        if target.exists() and target.stat().st_size > 0 and not force:
+            print("    уже есть, пропускаю (resume)")
+            skipped += 1
+            continue
+
+        fill_date(pg, cfg, "date_from", "поле даты «с»", d1)
+        fill_date(pg, cfg, "date_to", "поле даты «по»", d2)
+        click_point(pg, cfg, "btn_form", "кнопка «Сформировать»")
+        print(f"    сформировано, жду таблицу {form_wait} сек…")
+        time.sleep(form_wait)
+
+        click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
+        time.sleep(cfg["export_dialog_wait_sec"])
+        if cfg.get("use_enter_for_start_export"):
+            pg.press("enter")
+        else:
+            click_point(pg, cfg, "btn_start_export",
+                        "кнопка «Начать экспорт»")
+        time.sleep(cfg["save_dialog_wait_sec"])
+
+        # Диалог сохранения Windows: фокус в «Имя файла» (Alt+N), вставить
+        # полный путь через буфер обмена (кириллица в пути не ломается) и Enter.
+        pg.hotkey("alt", "n")
+        pg.hotkey("ctrl", "a")
+        paste_text(pg, str(target))
+        pg.press("enter")
+        print("    сохраняю…")
+        if not wait_file_stable(target, cfg["file_wait_timeout_sec"], pg):
+            raise RuntimeError(
+                f"Файл {target.name} не появился за "
+                f"{cfg['file_wait_timeout_sec']} сек. Проверьте диалог "
+                f"сохранения в Mango и увеличьте паузы в config.json "
+                f"(save_dialog_wait_sec / form_wait_sec), затем повторите "
+                f"запуск — готовые кусочки пропустятся сами.")
+        print(f"    готово: {target.stat().st_size} байт")
+        done += 1
+        time.sleep(cfg["between_chunks_sec"])
+
+    print(f"\nВыгрузка завершена: сделано {done}, пропущено готовых {skipped}.")
+    run_merge(raw_dir, out_dir, cfg)
+    return 0
+
+
+def parse_date_arg(text: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"Дата должна быть в формате ГГГГ-ММ-ДД, а не «{text}»")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Автовыгрузка Истории вызовов Mango по кусочкам + склейка по месяцам")
+    parser.add_argument("--calibrate", action="store_true",
+                        help="один раз: запомнить позиции полей и кнопок")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="только показать план кусочков, ничего не кликать")
+    parser.add_argument("--merge-only", action="store_true",
+                        help="только склеить уже скачанные CSV в месячные файлы")
+    parser.add_argument("--start", type=parse_date_arg, default=None,
+                        help="дата начала, ГГГГ-ММ-ДД (напр. 2026-07-01)")
+    parser.add_argument("--end", type=parse_date_arg, default=None,
+                        help="дата окончания включительно, ГГГГ-ММ-ДД")
+    parser.add_argument("--chunk-days", type=int, default=None,
+                        help="дней в одном кусочке (по умолчанию из config, 2)")
+    parser.add_argument("--folder", default=None, help="папка сырых CSV")
+    parser.add_argument("--out", default=None, help="папка месячных файлов")
+    parser.add_argument("--form-wait", type=int, default=None,
+                        help="секунд ждать таблицу после «Сформировать»")
+    parser.add_argument("--force", action="store_true",
+                        help="перевыгружать даже уже скачанные кусочки")
+    args = parser.parse_args(argv)
+
+    # pyautogui нужен только для реальной работы с GUI.
+    cfg = load_config(create=args.calibrate)
+
+    if args.calibrate:
+        return calibrate(cfg)
+
+    raw_dir = resolve_dir(args.folder or cfg["folder"])
+    out_dir = resolve_dir(args.out or cfg["out"])
+
+    if args.merge_only:
+        run_merge(raw_dir, out_dir, cfg)
+        return 0
+
+    if args.start is None or args.end is None:
+        parser.error("Нужны --start и --end, например: "
+                     "--start 2026-07-01 --end 2026-09-30")
+    chunk_days = args.chunk_days or cfg["chunk_days"]
+    chunks = chunk_ranges(args.start, args.end, chunk_days)
+
+    if args.dry_run:
+        print(f"Период {args.start} — {args.end}, кусочков: {len(chunks)} "
+              f"по {chunk_days} дн., сырьё -> {raw_dir}, месяцы -> {out_dir}")
+        for d1, d2 in chunks:
+            exists = (raw_dir / chunk_filename(d1, d2)).exists()
+            print(f"  {d1:%d.%m.%Y}—{d2:%d.%m.%Y}  "
+                  f"{chunk_filename(d1, d2)}{'  [уже есть]' if exists else ''}")
+        return 0
+
+    try:
+        return run_export(cfg, args.start, args.end, chunk_days,
+                          raw_dir, out_dir,
+                          form_wait=args.form_wait, force=args.force)
+    except KeyboardInterrupt:
+        print("\nОстановлено пользователем. Повторный запуск продолжит "
+              "с места: готовые кусочки будут пропущены.")
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

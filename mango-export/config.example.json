@@ -1,0 +1,18 @@
+{
+  "date_from": null,
+  "date_to": null,
+  "btn_form": null,
+  "btn_export_csv": null,
+  "btn_start_export": null,
+  "use_enter_for_start_export": false,
+  "date_input_mode": "digits",
+  "form_wait_sec": 10,
+  "export_dialog_wait_sec": 3,
+  "save_dialog_wait_sec": 4,
+  "between_chunks_sec": 2,
+  "file_wait_timeout_sec": 180,
+  "chunk_days": 2,
+  "folder": "raw",
+  "out": "merged",
+  "merge_encoding": "cp1251"
+}
