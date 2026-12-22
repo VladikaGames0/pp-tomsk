@@ -437,6 +437,54 @@ def _parse_field_date(text):
         return None
 
 
+def _foreground_hwnd():
+    try:
+        return ctypes.windll.user32.GetForegroundWindow()
+    except Exception:
+        return None
+
+
+def _window_title(hwnd):
+    if not hwnd:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(512)
+        ctypes.windll.user32.GetWindowTextW(hwnd, buf, 512)
+        return buf.value
+    except Exception:
+        return ""
+
+
+def activate_mango_window(pg=None) -> bool:
+    """
+    Восстановить (если свёрнуто) и активировать окно Mango.
+    Был случай: проверка читала поля через UIA, но клики/клавиатура
+    до Mango не доходили (окно не в фокусе/перекрыто) — ввод молча
+    терялся. Здесь: IsIconic -> SW_RESTORE, SetForegroundWindow,
+    а если не помогло — клик по заголовку окна.
+    """
+    win = _uia_mango_main_window()
+    if win is None:
+        return False
+    try:
+        hwnd = win.handle
+        user32 = ctypes.windll.user32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            time.sleep(0.4)
+        if _foreground_hwnd() != hwnd:
+            user32.SetForegroundWindow(hwnd)
+            user32.BringWindowToTop(hwnd)
+            time.sleep(0.2)
+        if pg is not None and _foreground_hwnd() != hwnd:
+            rect = win.rectangle()
+            pg.click((rect.left + rect.right) // 2, rect.top + 8)
+            time.sleep(0.25)
+        return _foreground_hwnd() == hwnd
+    except Exception:
+        return False
+
+
 def _uia_mango_main_window():
     """Главное окно Mango через UIA (самое большое с MANGO OFFICE в заголовке)."""
     windows = _uia_windows()
@@ -532,9 +580,18 @@ def try_set_date_via_uia(cfg, key, d) -> bool:
         el.set_focus()
     except Exception:
         pass
+    done = False
     try:
         el.set_edit_text(text)
+        done = (el.window_text() or "").strip() == text
     except Exception:
+        done = False
+    if not done:
+        # Qt-пир может молча игнорировать SetValue — печатаем в элемент.
+        try:
+            el.click_input()
+        except Exception:
+            pass
         try:
             el.type_keys("^a")
             el.type_keys(text)
@@ -626,9 +683,17 @@ def try_set_date_via_uia_sections(cfg, key, d) -> bool:
             el.set_focus()
         except Exception:
             pass
+        done = False
         try:
             el.set_edit_text(part)
+            done = (el.window_text() or "").strip() == part
         except Exception:
+            done = False
+        if not done:
+            try:
+                el.click_input()
+            except Exception:
+                pass
             try:
                 el.type_keys("^a")
                 el.type_keys(part)
@@ -882,6 +947,7 @@ def fill_date(pg, cfg, key, label, d: date):
             time.sleep(0.3)
 
     def apply(setter):
+        activate_mango_window(pg)
         pg.press("esc")  # закрыть любой висячий календарь прошлого поля
         time.sleep(0.15)
         setter()
@@ -982,6 +1048,8 @@ def probe_date(cfg):
               "получится слепой: только снимки и проверка по файлу)")
     time.sleep(2)
     minimized = minimize_console()
+    print(f"Активация окна Mango: {activate_mango_window(pg)} | "
+          f"foreground сейчас: {_window_title(_foreground_hwnd())!r}")
     debug_dir = SCRIPT_DIR / "debug"
     debug_dir.mkdir(exist_ok=True)
 
@@ -999,7 +1067,8 @@ def probe_date(cfg):
             clip = _parse_field_date(_read_field_text(pg, xy[0], xy[1]))
         print(f"    [{tag}] UIA-поле: {read_date_via_uia(cfg, key)} | "
               f"UIA-секции: {read_date_via_uia_sections(cfg, key)} | "
-              f"буфер: {clip}")
+              f"буфер: {clip} | "
+              f"foreground: {_window_title(_foreground_hwnd())!r}")
 
     try:
         win = _uia_mango_main_window()

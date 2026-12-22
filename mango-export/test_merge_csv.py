@@ -365,6 +365,68 @@ class ChunkRangesTest(unittest.TestCase):
         finally:
             auto._uia_mango_main_window = orig
 
+    def test_try_set_date_via_uia_falls_back_to_typing(self):
+        # Qt-пир может молча игнорировать set_edit_text: тогда try_set
+        # обязан напечатать дату в элемент и перечитать результат.
+        class FakeRect:
+            left, top, right, bottom = 100, 40, 280, 72
+            def width(self):
+                return self.right - self.left
+            def height(self):
+                return self.bottom - self.top
+
+        class FakeInfo:
+            control_type = "Spinner"
+
+        class FakeSpinner:
+            element_info = FakeInfo()
+            def __init__(self):
+                self._text = "07.07.2026"
+                self._buf = ""
+            def rectangle(self):
+                return FakeRect()
+            def window_text(self):
+                return self._text
+            def set_focus(self):
+                pass
+            def click_input(self):
+                pass
+            def set_edit_text(self, _text):
+                pass  # молча ничего не делает — как настоящий Qt-пир
+            def type_keys(self, keys):
+                if keys == "^a":
+                    self._buf = ""
+                elif keys == "{Tab}":
+                    self._text = self._buf or self._text
+                else:
+                    self._buf = keys
+
+        spinner = FakeSpinner()
+
+        class FakeWin:
+            def descendants(self, control_type=None):
+                if control_type is None:
+                    return [spinner]
+                types = (control_type if isinstance(control_type, (list, tuple))
+                         else [control_type])
+                return [spinner] if "Spinner" in types else []
+
+        orig = auto._uia_mango_main_window
+        try:
+            auto._uia_mango_main_window = lambda: FakeWin()
+            cfg = {"date_from": {"x": 150, "y": 55}}
+            self.assertTrue(auto.try_set_date_via_uia(
+                cfg, "date_from", date(2026, 7, 3)))
+            self.assertEqual(spinner._text, "03.07.2026")
+        finally:
+            auto._uia_mango_main_window = orig
+
+    def test_activate_mango_window_degrades_without_window(self):
+        self.assertFalse(auto.activate_mango_window())
+        self.assertIn(auto._foreground_hwnd(), (None, 0)) if \
+            not hasattr(auto.ctypes, "windll") else None
+        self.assertEqual(auto._window_title(None), "")
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"
