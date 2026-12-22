@@ -760,6 +760,100 @@ def save_dialog_present():
     return False
 
 
+def _filename_field_ok(actual, target: Path) -> bool:
+    """В поле имени ровно наш путь или хотя бы наше имя файла?"""
+    if not actual:
+        return False
+    value = actual.strip().strip('"')
+    return value == str(target) or value.endswith(target.name)
+
+
+def try_set_save_filename_pywinauto(path_str: str) -> bool:
+    """
+    Задать имя файла в диалоге сохранения напрямую через UI Automation:
+    самое нижнее поле Edit в окне «Сохранение» — это «Имя файла»
+    (адресная строка и поиск находятся сверху). Не печатает и не вставляет —
+    не зависит от фокуса, раскладки и Alt-акселераторов.
+    """
+    windows = _uia_windows()
+    if not windows:
+        return False
+    for win in windows:
+        try:
+            if not (win.window_text() or "").strip().startswith("Сохранение"):
+                continue
+            edits = []
+            for el in win.descendants(control_type="Edit"):
+                try:
+                    edits.append((el.rectangle().bottom, el))
+                except Exception:
+                    continue
+            if not edits:
+                continue
+            edits.sort(key=lambda t: t[0])
+            el = edits[-1][1]
+            try:
+                el.set_focus()
+            except Exception:
+                pass
+            try:
+                el.set_edit_text(path_str)
+            except Exception:
+                return False
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
+    """
+    Дождаться диалога сохранения и сохранить файл именно под нашим именем
+    в нашу папку. ВАЖНО: без Alt+N — на русской раскладке Alt+N это Alt+Т,
+    он уводит фокус с поля имени файла, и Enter сохраняет под именем
+    по умолчанию от Mango (скрипт потом вечно ждёт наш файл).
+    """
+    target = Path(target)
+    for attempt in range(2):
+        # Диалог сохранения мог задержаться: ждём его появления (если видно).
+        for _ in range(40):
+            present = save_dialog_present()
+            if present is not False:
+                break
+            time.sleep(0.5)
+
+        if try_set_save_filename_pywinauto(str(target)):
+            print("    имя файла задано напрямую (pywinauto)")
+        else:
+            # Фокус в поле имени уже при открытии диалога. Вставить путь
+            # и проверить чтением обратно из поля (нативные поля ввода
+            # отдают Ctrl+C честно, в отличие от полей Mango).
+            pg.hotkey("ctrl", "a")
+            paste_text(pg, str(target))
+            time.sleep(0.15)
+            pg.hotkey("ctrl", "a")
+            pg.hotkey("ctrl", "c")
+            time.sleep(0.15)
+            actual = get_clipboard_text()
+            if not _filename_field_ok(actual, target):
+                print(f"    в поле имени похоже на «{actual}» — повторяю ввод пути")
+                pg.hotkey("ctrl", "a")
+                paste_text(pg, str(target))
+
+        pg.press("enter")
+        print("    сохраняю…")
+        wait_sec = 25 if attempt == 0 else timeout_sec
+        if wait_file_stable(target, wait_sec, pg):
+            return True
+        if attempt == 0:
+            print("    файл не появился за 25 сек — снимок экрана, "
+                  "закрываю возможную ошибку диалога и повторяю ввод пути")
+            save_debug_screenshot(pg)
+            pg.press("enter")  # закрыть «Недопустимое имя файла», если висит
+            time.sleep(1.0)
+    return target.exists() and target.stat().st_size > 0
+
+
 def run_merge(raw_dir: Path, out_dir: Path, cfg: dict):
     """Финальная склейка в месячные файлы (merge_csv.py рядом со скриптом)."""
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -880,27 +974,9 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                     "(calibrate.bat) и запустите снова.")
             time.sleep(cfg["save_dialog_wait_sec"] / 2)
 
-            # Диалог сохранения Windows: фокус в «Имя файла» (Alt+N), вставить
-            # полный путь через буфер обмена и Enter. Если диалог ругнулся
-            # («Недопустимое имя файла») — снимок в debug, закрыть ошибку
-            # и повторить ввод пути ещё раз, вместо минут ожидания.
-            saved = False
-            for attempt in range(2):
-                pg.hotkey("alt", "n")
-                pg.hotkey("ctrl", "a")
-                paste_text(pg, str(target))
-                pg.press("enter")
-                print("    сохраняю…")
-                wait_sec = 25 if attempt == 0 else cfg["file_wait_timeout_sec"]
-                if wait_file_stable(target, wait_sec, pg):
-                    saved = True
-                    break
-                if attempt == 0:
-                    print("    файл не появился за 25 сек — снимок экрана, "
-                          "закрываю возможную ошибку диалога и повторяю ввод пути")
-                    save_debug_screenshot(pg)
-                    pg.press("enter")
-                    time.sleep(1.0)
+            # Сохранить под нашим именем в нашу папку (см. save_via_dialog:
+            # без Alt+N, с проверкой; при ошибке диалога — снимок и повтор).
+            saved = save_via_dialog(pg, target, cfg["file_wait_timeout_sec"])
             if not saved:
                 raise RuntimeError(
                     f"Файл {target.name} не появился за "

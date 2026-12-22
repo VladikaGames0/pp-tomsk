@@ -187,6 +187,18 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertIn(auto.try_click_start_export_pywinauto(), (True, False))
         self.assertIn(auto.save_dialog_present(), (True, False, None))
 
+    def test_filename_field_ok_and_uia_setter_degrades(self):
+        from pathlib import Path as P
+        target = P(r"C:\mango\raw\mango_2026-07-01_2026-07-02.csv")
+        self.assertTrue(auto._filename_field_ok(str(target), target))
+        self.assertTrue(auto._filename_field_ok(target.name, target))
+        self.assertFalse(auto._filename_field_ok(
+            "История_вызовов_22_12_2026_19_06.csv", target))  # имя по умолчанию от Mango
+        self.assertFalse(auto._filename_field_ok("", target))
+        self.assertFalse(auto._filename_field_ok(None, target))
+        # без pywinauto/окна — честный False, вызывающий код уйдёт в вставку
+        self.assertIsInstance(auto.try_set_save_filename_pywinauto("x.csv"), bool)
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"
