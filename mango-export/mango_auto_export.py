@@ -588,13 +588,18 @@ def try_set_date_via_uia(cfg, key, d) -> bool:
         done = False
     if not done:
         # Qt-пир может молча игнорировать SetValue — печатаем в элемент.
+        # Одиночный клик ввод не открывает: нужен двойной, цифры без точек.
         try:
-            el.click_input()
+            el.double_click_input()
         except Exception:
-            pass
+            try:
+                el.click_input()
+                el.click_input()
+            except Exception:
+                pass
         try:
             el.type_keys("^a")
-            el.type_keys(text)
+            el.type_keys(d.strftime("%d%m%Y"))
         except Exception:
             return False
     try:
@@ -691,9 +696,13 @@ def try_set_date_via_uia_sections(cfg, key, d) -> bool:
             done = False
         if not done:
             try:
-                el.click_input()
+                el.double_click_input()
             except Exception:
-                pass
+                try:
+                    el.click_input()
+                    el.click_input()
+                except Exception:
+                    pass
             try:
                 el.type_keys("^a")
                 el.type_keys(part)
@@ -865,9 +874,10 @@ def fill_date(pg, cfg, key, label, d: date):
     UIA-секции -> буфер обмена):
       0) UIA напрямую в поле целиком;
       1) UIA по трём спинбоксам секций;
-      2) клики по трём секциям, цифры в каждую;
-      3) один клик в секцию дня и цифры ДДММГГГГ подряд;
-      4) месяц/год по секциям + день кликом в календаре.
+      2) ДВОЙНОЙ клик в секцию дня + цифры ДДММГГГГ подряд (проверено:
+         одиночный клик этот виджет в режим ввода не переводит);
+      3) календарь замкнутым циклом (клик -> чтение -> сдвиг -> повтор);
+      4) клики по трём секциям / клавиатура одним кликом (запасные).
     Прочиталось верно — готово. Прочиталось НЕверное значение (бывало
     20.07 вместо 04.07) — способ бракуется, пробуем следующий; если
     все дали неверное — падаем ДО «Сформировать». Поле не читается
@@ -896,6 +906,26 @@ def fill_date(pg, cfg, key, label, d: date):
             time.sleep(0.25)
             pg.write(digits, interval=0.05)
             time.sleep(0.1)
+        pg.press("tab")
+        time.sleep(0.3)
+
+    def type_by_doubleclick():
+        # ЭКСПЕРИМЕНТАЛЬНО ПОДТВЕРЖДЕНО на машине пользователя: одиночный
+        # клик + печать виджет игнорирует (focused=True, значение не меняется),
+        # а ДВОЙНОЙ клик переводит его в ввод и цифры ДДММГГГГ ложатся точно.
+        if _has_two_edges(cfg, key):
+            sx, sy = section_point(cfg, key, 0.10)
+        else:
+            sx, sy = xy
+        dbl = getattr(pg, "doubleClick", None) or getattr(pg, "double_click", None)
+        if dbl is not None:
+            dbl(sx, sy)
+        else:
+            pg.click(sx, sy)
+            pg.click(sx, sy)
+        time.sleep(0.3)
+        pg.write(d.strftime("%d%m%Y"), interval=0.09)
+        time.sleep(0.2)
         pg.press("tab")
         time.sleep(0.3)
 
@@ -1009,6 +1039,7 @@ def fill_date(pg, cfg, key, label, d: date):
         ("UIA-поле", lambda: try_set_date_via_uia(cfg, key, d), True),
         ("UIA-секции", lambda: try_set_date_via_uia_sections(cfg, key, d), True),
     ]
+    setters.append(("двойной клик+печать", type_by_doubleclick, False))
     if cfg.get(key + "_cal") and cfg.get("calendar"):
         setters.append(("календарь", set_via_calendar, False))
     if _has_two_edges(cfg, key):
@@ -1080,7 +1111,7 @@ def probe_date(cfg):
     печать+Enter; pywinauto send_keys; календарь: дамп UIA попапа,
     клик по UIA-ячейке, клик по её координатам, стрелка месяца.
     Ничего не выгружает, «Сформировать» не нажимает.
-    Снимки полей — в debug\probe_*.png.
+    Снимки полей — в debug\\probe_*.png.
     """
     if resolve_point(cfg, "date_from") is None \
             or resolve_point(cfg, "date_to") is None:

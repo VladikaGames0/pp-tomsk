@@ -111,7 +111,14 @@ class ChunkRangesTest(unittest.TestCase):
                 if self.popup_open or not self.focused or not self.current:
                     return
                 digits = "".join(c for c in text if c.isdigit())
-                if digits:
+                if not digits:
+                    return
+                if len(digits) >= 8 and self.current == "day":
+                    # Настоящий виджет: 8 цифр подряд продвигают секции.
+                    self.seg["day"] = digits[0:2]
+                    self.seg["month"] = digits[2:4]
+                    self.seg["year"] = digits[4:8]
+                else:
                     self.seg[self.current] = digits
             def press(self, key):
                 if key == "tab":
@@ -183,8 +190,10 @@ class ChunkRangesTest(unittest.TestCase):
         cfg["calendar"] = {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38}
         orig = (auto.try_set_date_via_uia, auto.read_date_via_uia,
                 auto.popup_looks_open)
-        # внутри цикла: 20.07 (мимо) -> 04.07 (исправлено); снаружи: 04.07
-        reads = iter([date(2026, 7, 20), date(2026, 7, 4), date(2026, 7, 4)])
+        # dblclick: 20.07 (мимо); календарь попытка1: 20.07 (мимо);
+        # попытка2 со сдвигом: 04.07; снаружи: 04.07
+        reads = iter([date(2026, 7, 20), date(2026, 7, 20),
+                      date(2026, 7, 4), date(2026, 7, 4)])
         try:
             auto.try_set_date_via_uia = lambda *a: False
             auto.read_date_via_uia = lambda cfg_, key_: next(reads)
@@ -418,7 +427,11 @@ class ChunkRangesTest(unittest.TestCase):
                 if keys == "^a":
                     self._buf = ""
                 elif keys == "{Tab}":
-                    self._text = self._buf or self._text
+                    if len(self._buf) == 8 and self._buf.isdigit():
+                        self._text = (f"{self._buf[0:2]}.{self._buf[2:4]}"
+                                      f".{self._buf[4:8]}")
+                    else:
+                        self._text = self._buf or self._text
                 else:
                     self._buf = keys
 
