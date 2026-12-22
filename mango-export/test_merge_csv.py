@@ -199,6 +199,12 @@ class ChunkRangesTest(unittest.TestCase):
         # без pywinauto/окна — честный False, вызывающий код уйдёт в вставку
         self.assertIsInstance(auto.try_set_save_filename_pywinauto("x.csv"), bool)
 
+    def test_pixel_diff(self):
+        self.assertEqual(auto._pixel_diff((240, 120, 30), (255, 255, 255)), 225)
+        self.assertEqual(auto._pixel_diff((10, 10, 10), (12, 9, 11)), 2)
+        self.assertEqual(auto._pixel_diff(None, (0, 0, 0)), 0)
+        self.assertEqual(auto._pixel_diff((0, 0, 0, 255), (0, 0, 0)), 0)
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"

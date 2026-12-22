@@ -768,16 +768,24 @@ def _filename_field_ok(actual, target: Path) -> bool:
     return value == str(target) or value.endswith(target.name)
 
 
-def try_set_save_filename_pywinauto(path_str: str) -> bool:
-    """
-    Задать имя файла в диалоге сохранения напрямую через UI Automation:
-    самое нижнее поле Edit в окне «Сохранение» — это «Имя файла»
-    (адресная строка и поиск находятся сверху). Не печатает и не вставляет —
-    не зависит от фокуса, раскладки и Alt-акселераторов.
-    """
+def _pixel_at(pg, x, y):
+    try:
+        return pg.screenshot(region=(int(x), int(y), 1, 1)).getpixel((0, 0))
+    except Exception:
+        return None
+
+
+def _pixel_diff(a, b) -> int:
+    if a is None or b is None:
+        return 0
+    return max(abs(int(a[i]) - int(b[i])) for i in range(min(3, len(a), len(b), 3)))
+
+
+def _save_filename_edit():
+    """Самое нижнее поле Edit в окне «Сохранение» — это «Имя файла»."""
     windows = _uia_windows()
     if not windows:
-        return False
+        return None
     for win in windows:
         try:
             if not (win.window_text() or "").strip().startswith("Сохранение"):
@@ -788,22 +796,56 @@ def try_set_save_filename_pywinauto(path_str: str) -> bool:
                     edits.append((el.rectangle().bottom, el))
                 except Exception:
                     continue
-            if not edits:
-                continue
-            edits.sort(key=lambda t: t[0])
-            el = edits[-1][1]
-            try:
-                el.set_focus()
-            except Exception:
-                pass
-            try:
-                el.set_edit_text(path_str)
-            except Exception:
-                return False
-            return True
+            if edits:
+                edits.sort(key=lambda t: t[0])
+                return edits[-1][1]
         except Exception:
             continue
-    return False
+    return None
+
+
+def focus_save_filename_pywinauto() -> bool:
+    el = _save_filename_edit()
+    if el is None:
+        return False
+    try:
+        el.click_input()
+    except Exception:
+        try:
+            el.set_focus()
+        except Exception:
+            return False
+    return True
+
+
+def try_set_save_filename_pywinauto(path_str: str) -> bool:
+    """
+    Задать имя файла в диалоге сохранения напрямую через UI Automation,
+    с чтением обратно: верну True только если в поле легло именно path_str.
+    """
+    el = _save_filename_edit()
+    if el is None:
+        return False
+    try:
+        el.set_focus()
+    except Exception:
+        pass
+    try:
+        el.set_edit_text(path_str)
+    except Exception:
+        pass
+    try:
+        if (el.window_text() or "").strip().strip('"') == path_str:
+            return True
+    except Exception:
+        pass
+    # Запасной вариант внутри элемента: выделить всё и напечатать.
+    try:
+        el.type_keys("^a")
+        el.type_keys(path_str)
+        return (el.window_text() or "").strip().strip('"') == path_str
+    except Exception:
+        return False
 
 
 def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
@@ -815,30 +857,34 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
     """
     target = Path(target)
     for attempt in range(2):
-        # Диалог сохранения мог задержаться: ждём его появления (если видно).
-        for _ in range(40):
-            present = save_dialog_present()
-            if present is not False:
+        # Диалог сохранения мог задержаться: ждём его появления, но не дольше
+        # 6 секунд (pywinauto этот диалог может не видеть — тогда просто
+        # печатаем дальше; вторая попытка в цикле всё равно повторит ввод).
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            if save_dialog_present() is not False:
                 break
             time.sleep(0.5)
 
         if try_set_save_filename_pywinauto(str(target)):
             print("    имя файла задано напрямую (pywinauto)")
         else:
-            # Фокус в поле имени уже при открытии диалога. Вставить путь
-            # и проверить чтением обратно из поля (нативные поля ввода
-            # отдают Ctrl+C честно, в отличие от полей Mango).
-            pg.hotkey("ctrl", "a")
-            paste_text(pg, str(target))
-            time.sleep(0.15)
-            pg.hotkey("ctrl", "a")
-            pg.hotkey("ctrl", "c")
-            time.sleep(0.15)
-            actual = get_clipboard_text()
-            if not _filename_field_ok(actual, target):
-                print(f"    в поле имени похоже на «{actual}» — повторяю ввод пути")
+            # Фокус в поле имени: клик по полю через pywinauto (если доступен),
+            # иначе расчёт на фокус при открытии. Вставить путь и проверить
+            # чтением обратно из поля (нативные поля ввода отдают Ctrl+C
+            # честно, в отличие от полей Mango).
+            for _round in range(2):
+                focus_save_filename_pywinauto()
                 pg.hotkey("ctrl", "a")
                 paste_text(pg, str(target))
+                time.sleep(0.15)
+                pg.hotkey("ctrl", "a")
+                pg.hotkey("ctrl", "c")
+                time.sleep(0.15)
+                actual = get_clipboard_text()
+                if _filename_field_ok(actual, target):
+                    break
+                print(f"    в поле имени похоже на «{actual}» — повторяю ввод пути")
 
         pg.press("enter")
         print("    сохраняю…")
@@ -927,15 +973,26 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
             click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
             time.sleep(cfg["export_dialog_wait_sec"])
 
-            # Запуск экспорта: кнопка «Начать экспорт» по имени (pywinauto),
-            # иначе клик по откалиброванной точке, иначе пробел по
-            # сфокусированной кнопке. После каждой попытки проверяем, что
-            # диалог сохранения Windows реально появился, а не кликаем вслепую.
+            # Запуск экспорта: кнопка по имени (pywinauto) / клик по точке /
+            # пробел по сфокусированной кнопке. Успех проверяем тремя способами:
+            # pywinauto видит диалог сохранения, ИЛИ пиксель в точке кнопки
+            # изменился (диалог экспорта сменился диалогом сохранения —
+            # работает, даже если pywinauto этот диалог не видит: пробел
+            # по открытому диалогу сохранения стирает имя файла!).
             started = False
+            start_xy = resolve_point(cfg, "btn_start_export")
+            before_px = _pixel_at(pg, start_xy[0], start_xy[1]) if start_xy else None
+
+            def _dialog_changed():
+                if before_px is None or start_xy is None:
+                    return False
+                return _pixel_diff(_pixel_at(pg, start_xy[0], start_xy[1]),
+                                   before_px) > 30
+
             if cfg.get("use_enter_for_start_export"):
                 pg.press("enter")
                 time.sleep(2)
-                started = save_dialog_present() is not False
+                started = save_dialog_present() is True or _dialog_changed()
             for attempt in range(3):
                 if started:
                     break
@@ -946,7 +1003,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                                 "кнопка «Начать экспорт»")
                 time.sleep(2)
                 present = save_dialog_present()
-                if present is True:
+                if present is True or _dialog_changed():
                     started = True
                     break
                 if present is None:
@@ -955,23 +1012,22 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                     time.sleep(1)
                     started = True
                     break
-                pg.press("space")  # диалог ещё открыт: активировать кнопку пробелом
+                pg.press("space")  # диалог экспорта ещё открыт: активировать кнопку
                 time.sleep(2)
-                if save_dialog_present():
+                if save_dialog_present() is True or _dialog_changed():
                     started = True
                     break
-                print(f"    диалог экспорта ещё открыт (попытка {attempt + 1}) — "
+                print(f"    диалог экспорта ещё закрыт? попытка {attempt + 1}: "
                       f"снимок в debug и пробую ещё раз")
                 save_debug_screenshot(pg)
             if not started:
                 raise RuntimeError(
                     "Диалог экспорта открылся, но выгрузка не запускается: "
-                    "кнопку «Начать экспорт» не удалось нажать (точка "
-                    "калибровки, похоже, больше не на кнопке — диалог мог "
-                    "изменить размер/состав кнопок). Снимок диалога — в папке "
-                    "debug (save_dialog_*.png). Перекалибруйте кнопку "
+                    "кнопку «Начать экспорт» не удалось нажать. Снимок диалога — "
+                    "в папке debug (save_dialog_*.png). Перекалибруйте кнопку "
                     "«Начать экспорт» при открытом диалоге экспорта "
-                    "(calibrate.bat) и запустите снова.")
+                    "(calibrate.bat) и запустите снова — готовых кусочков нет, "
+                    "работа начнётся с первого.")
             time.sleep(cfg["save_dialog_wait_sec"] / 2)
 
             # Сохранить под нашим именем в нашу папку (см. save_via_dialog:
