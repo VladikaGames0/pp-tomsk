@@ -2,6 +2,7 @@
 config.json
 raw/
 merged/
+debug/
 *.csv
 *.log
 __pycache__/

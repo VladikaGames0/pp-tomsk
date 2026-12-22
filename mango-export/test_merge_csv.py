@@ -90,28 +90,26 @@ class ChunkRangesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             auto.chunk_ranges(date(2026, 8, 1), date(2026, 8, 2), 0)
 
-    def test_fill_date_recovers_from_calendar_icon_click(self):
-        # Сценарий с реального скриншота: точка «по» оказалась на значке
-        # календаря — клик открывает календарь, цифры теряются, дата старая.
-        # fill_date должен повторить ввод со сдвигом клика влево и проверить.
+    def test_fill_date_from_day_edge_and_unverifiable_field(self):
+        # Модель поля Mango: клик по значку календаря (x>590) открывает
+        # календарь и ввод теряется; клик по цифрам дня — ввод работает.
+        # Поле НЕ отдаёт значение через буфер (Ctrl+C игнорируется):
+        # fill_date не должен падать, а на корректной точке — вводить дату.
         class FakePG:
-            """Мини-Mango: зона поля x<=590, значок календаря x>590."""
             def __init__(self):
-                self.field_value = "31.07.2026"   # старая дата в поле «по»
+                self.field_value = "31.07.2026"
                 self.popup_open = False
-                self.clipboard = self.field_value
                 self.focused = False
             def click(self, x, y):
-                self.popup_open = x > 590        # клик по календарю
+                self.popup_open = x > 590
                 self.focused = True
             def hotkey(self, *keys):
-                if keys == ("ctrl", "c") and self.focused and not self.popup_open:
-                    self.clipboard = self.field_value
+                pass  # Ctrl+A/C в этом поле игнорируются, как в настоящем Mango
             def write(self, text, interval=0.0):
                 if self.popup_open or not self.focused:
                     return
                 digits = "".join(c for c in text if c.isdigit())
-                if len(digits) == 8:  # DDMMYYYY из digits-ввода или с точками
+                if len(digits) == 8:
                     self.field_value = (f"{digits[0:2]}.{digits[2:4]}."
                                         f"{digits[4:8]}")
             def press(self, key):
@@ -119,22 +117,30 @@ class ChunkRangesTest(unittest.TestCase):
                     self.focused = False
 
         cfg = dict(auto.DEFAULT_CONFIG)
-        cfg["date_to"] = {"x": 610, "y": 100}    # точка на значке календаря
-        pg = FakePG()
         orig_get = auto.get_clipboard_text
-        auto.get_clipboard_text = lambda: pg.clipboard
-        # на Linux windll нет -> can_verify=False; включаем проверку вручную
         orig_windll = getattr(auto.ctypes, "windll", None)
         try:
             auto.ctypes.windll = object()        # маркер «Windows»
+            auto.get_clipboard_text = lambda: ""  # буфер всегда пуст
+
+            # 1) точка у первых цифр дня — ввод срабатывает с первой попытки
+            pg = FakePG()
+            cfg["date_to"] = {"x": 550, "y": 100}
             auto.fill_date(pg, cfg, "date_to", "по", date(2026, 7, 2))
+            self.assertEqual(pg.field_value, "02.07.2026")
+
+            # 2) точка на календаре — ввод потерян, но fill_date НЕ падает:
+            #    правильность потом проверит validate_chunk_file по файлу
+            pg2 = FakePG()
+            cfg["date_to"] = {"x": 610, "y": 100}
+            auto.fill_date(pg2, cfg, "date_to", "по", date(2026, 7, 2))
+            self.assertEqual(pg2.field_value, "31.07.2026")
         finally:
             auto.get_clipboard_text = orig_get
             if orig_windll is None:
                 del auto.ctypes.windll
             else:
                 auto.ctypes.windll = orig_windll
-        self.assertEqual(pg.field_value, "02.07.2026")
 
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:

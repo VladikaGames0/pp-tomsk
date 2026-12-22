@@ -286,10 +286,10 @@ def calibrate(cfg: dict):
           "окно — как обычно (лучше развёрнуто).")
     print("Для каждой позиции у вас будет 3 секунды навести мышь.")
     steps = [
-        ("date_from", "поле даты «с» — наведите на СЕРЕДИНУ поля, "
-                      "НЕ на значок календаря справа!"),
-        ("date_to", "поле даты «по» — наведите на СЕРЕДИНУ поля, "
-                    "НЕ на значок календаря справа!"),
+        ("date_from", "поле даты «с» — наведите на ПЕРВЫЕ ЦИФРЫ дня у ЛЕВОГО "
+                      "края поля (на «ДД», НЕ на значок календаря справа!)"),
+        ("date_to", "поле даты «по» — наведите на ПЕРВЫЕ ЦИФРЫ дня у ЛЕВОГО "
+                    "края поля (на «ДД», НЕ на значок календаря справа!)"),
         ("btn_form", "оранжевая кнопка «Сформировать»"),
         ("btn_export_csv", "кнопка «Экспорт в CSV» внизу слева"),
     ]
@@ -320,7 +320,7 @@ def _digits_only(text) -> str:
 def _read_field_text(pg, x, y):
     """Best-effort перечитать поле даты через Ctrl+A/Ctrl+C (может не сработать)."""
     pg.click(x, y)
-    time.sleep(0.3)
+    time.sleep(0.25)
     pg.hotkey("ctrl", "a")
     pg.hotkey("ctrl", "c")
     time.sleep(0.1)
@@ -329,18 +329,19 @@ def _read_field_text(pg, x, y):
 
 def fill_date(pg, cfg, key, label, d: date):
     """
-    Ввести дату в поле Mango как можно надёжнее.
+    Ввести дату в поле Mango. Клик — туда, куда откалибровали точку поля:
+    калибровка просит навести на ПЕРВЫЕ ЦИФРЫ дня у левого края поля
+    (секция «день» в QDateEdit / начало маски в QML-поле). Оттуда ввод
+    цифр подряд сам продвигается по секциям ДД -> ММ -> ГГГГ.
 
-    Mango (Qt/QML) бывает разным: где-то поле — QDateEdit (секции ДД/ММ/ГГГГ,
-    ввод стрелками), где-то — текстовое с маской. Перечитать значение через
-    буфер обмена удаётся не всегда (Ctrl+C в таких полях часто игнорируется),
-    поэтому:
-      1) пробуем три способа ввода по очереди (выделить всё+цифры /
-         посекционно со стрелками / вставка текста);
-      2) если поле перечиталось и цифры совпали — отлично, выходим;
-      3) если поле перечитать не удалось («пусто») — НЕ падаем: ввод в такой
-         ситуации обычно всё равно работает, а правильность периода потом
-         проверит validate_chunk_file() уже по скачанному файлу.
+    Посекционный ввод стрелками НЕ используем: начальная секция зависит
+    от места клика внутри поля, и стрелки раскладывают цифры по чужим
+    секциям (на практике это давало месяц «февраль» вместо июля).
+
+    Способы по очереди: цифры подряд / вставка текста / цифры медленно.
+    Перечитать поле через буфер обмена Mango часто не даёт (Ctrl+C в поле
+    игнорируется) — тогда не падаем: правильность периода после экспорта
+    проверит validate_chunk_file() по фактическим датам в файле.
     """
     xy = resolve_point(cfg, key)
     if xy is None:
@@ -350,30 +351,20 @@ def fill_date(pg, cfg, key, label, d: date):
     expected_digits = d.strftime("%d%m%Y")
     expected_text = d.strftime("%d.%m.%Y")
     can_verify = hasattr(ctypes, "windll")   # проверка по буферу — только Windows
+    x, y = xy
     unverified = 0
     last_actual = None
 
-    for attempt, offset_x in enumerate((0, -35, -70)):
-        x, y = xy[0] + offset_x, xy[1]
+    for attempt, mode in enumerate(("digits", "paste", "digits_slow")):
         pg.click(x, y)
         time.sleep(0.3)
-        if attempt == 1:
-            # Посекционно: в начало, день, стрелка, месяц, стрелка, год.
-            pg.press("home")
-            pg.write(d.strftime("%d"), interval=0.04)
-            pg.press("right")
-            pg.write(d.strftime("%m"), interval=0.04)
-            pg.press("right")
-            pg.write(d.strftime("%Y"), interval=0.04)
-        elif attempt == 2:
-            # Вставка готового текста «02.07.2026».
-            pg.hotkey("ctrl", "a")
+        pg.hotkey("ctrl", "a")
+        if mode == "paste":
             paste_text(pg, expected_text)
+        elif mode == "digits_slow":
+            pg.write(expected_digits, interval=0.09)
         else:
-            # Выделить всё и напечатать цифры подряд: 02072026.
-            pg.press("home")
-            pg.hotkey("ctrl", "a")
-            pg.write(expected_digits, interval=0.03)
+            pg.write(expected_digits, interval=0.04)
         pg.press("tab")
         time.sleep(0.2)
         if not can_verify:
@@ -385,18 +376,41 @@ def fill_date(pg, cfg, key, label, d: date):
                 print(f"    дата «{label}»: {expected_text} (со {attempt + 1}-й попытки)")
             return
         if not _digits_only(actual):
-            # Поле через буфер не читается — ввод, скорее всего, был успешным,
-            # Ctrl+C в этом поле просто не работает. После двух таких попыток
-            # принимаем ввод и полагаемся на проверку файла после экспорта.
+            # Поле через буфер не читается. После второй такой попытки
+            # принимаем ввод (обычно он был успешен) — страхует проверка файла.
             unverified += 1
             if unverified >= 2:
                 print(f"    дата «{label}»: поле не перечиталось (пусто), "
                       f"продолжаю — период проверю по файлу после экспорта")
                 return
-        # Иначе: поле перечиталось, но значение другое — следующая попытка
-        # (клик, вероятно, был по значку календаря или мимо поля).
     print(f"    дата «{label}»: перечитать не удалось (вижу «{last_actual}»), "
           f"продолжаю — период проверю по файлу после экспорта")
+
+
+def save_dates_debug_screenshot(pg, cfg, d1: date, d2: date):
+    """
+    Снимок области полей дат перед «Сформировать» — в папку debug\ рядом
+    со скриптом. Если даты выставились не те, по снимку сразу видно, что
+    стояло в полях (и не открылся ли календарь).
+    """
+    try:
+        p1 = resolve_point(cfg, "date_from")
+        p2 = resolve_point(cfg, "date_to")
+        if not p1 or not p2:
+            return
+        x1 = max(0, min(p1[0], p2[0]) - 230)
+        x2 = max(p1[0], p2[0]) + 230
+        y1 = max(0, min(p1[1], p2[1]) - 45)
+        y2 = max(p1[1], p2[1]) + 45
+        img = pg.screenshot(region=(x1, y1, x2 - x1, y2 - y1))
+        outdir = SCRIPT_DIR / "debug"
+        outdir.mkdir(exist_ok=True)
+        name = (f"dates_{d1:%Y%m%d}_{d2:%Y%m%d}_"
+                f"{time.strftime('%H%M%S')}.png")
+        img.save(outdir / name)
+        print(f"    снимок дат для проверки: {outdir / name}")
+    except Exception:
+        pass
 
 
 def validate_chunk_file(path, d1: date, d2: date):
@@ -438,8 +452,9 @@ def validate_chunk_file(path, d1: date, d2: date):
             f"{lo:%d.%m.%Y %H:%M} .. {hi:%d.%m.%Y %H:%M}. Похоже, даты «с/по» "
             f"в Mango выставились неверно (клик мимо поля с датой или по значку "
             f"календаря). Файл переименован в {bad_name} и в склейку не попадёт. "
-            f"Перекалибруйте поля дат: calibrate.bat, наведение на СЕРЕДИНУ поля "
-            f"(не на значок календаря справа), затем запустите снова.")
+            f"Перекалибруйте поля дат: calibrate.bat, наведение на ПЕРВЫЕ "
+            f"ЦИФРЫ дня у левого края поля (не на середину и не на значок "
+            f"календаря), затем запустите снова. Снимок области дат — в папке debug\\.")
     return len(rows), lo, hi
 
 
@@ -527,6 +542,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
 
             fill_date(pg, cfg, "date_from", "с", d1)
             fill_date(pg, cfg, "date_to", "по", d2)
+            save_dates_debug_screenshot(pg, cfg, d1, d2)
             click_point(pg, cfg, "btn_form", "кнопка «Сформировать»")
             print(f"    сформировано, жду таблицу {form_wait} сек…")
             time.sleep(form_wait)
