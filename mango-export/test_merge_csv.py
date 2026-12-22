@@ -351,6 +351,37 @@ class ChunkRangesTest(unittest.TestCase):
             self.assertIsNone(auto.find_fresh_mango_csv(now - 60,
                                                         roots=[root]))
 
+    def test_adopt_tier2_any_csv(self):
+        import os
+        import tempfile
+        import time
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as td:
+            root = _P(td)
+            raw = root / "raw"
+            raw.mkdir()
+            ours = raw / "mango_2026-07-01_2026-07-02.csv"
+            ours.write_bytes(b"ours")
+            other = root / "somewhere"
+            other.mkdir()
+            fresh = other / "export_result.csv"
+            fresh.write_bytes(b"data!")
+            now = time.time()
+            os.utime(ours, (now, now))
+            os.utime(fresh, (now, now))
+            target = raw / "mango_2026-07-03_2026-07-04.csv"
+            self.assertTrue(auto.adopt_fresh_csv(target, now - 60,
+                                                 roots=[root]))
+            self.assertEqual(target.read_bytes(), b"data!")
+            self.assertTrue(ours.exists())  # наш файл в raw/ не тронут
+            self.assertFalse(fresh.exists())
+
+    def test_foreground_helpers_safe_without_win32(self):
+        title, cls = auto._foreground_title_class()
+        self.assertIsInstance(title, str)
+        self.assertIsInstance(cls, str)
+        self.assertIn(auto._save_dialog_likely_open(), (True, False))
+
     def test_close_leftover_no_uia(self):
         self.assertFalse(auto.close_leftover_dialogs(object()))
 

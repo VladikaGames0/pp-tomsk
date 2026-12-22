@@ -1711,7 +1711,7 @@ def find_fresh_mango_csv(since_ts: float, roots=None):
         for dirpath, dirnames, filenames in os.walk(str(root)):
             rel = os.path.relpath(dirpath, str(root))
             depth = 0 if rel == "." else rel.count(os.sep) + 1
-            if depth >= 3:
+            if depth >= 4:
                 dirnames[:] = []
             for fn in filenames:
                 low = fn.lower()
@@ -1740,7 +1740,10 @@ def adopt_fresh_csv(target: Path, since_ts: float, roots=None) -> bool:
         return True
     found = find_fresh_mango_csv(since_ts, roots)
     if found is None:
+        found = find_fresh_any_csv(since_ts, roots, exclude_dir=target.parent)
+    if found is None:
         return False
+    print(f"    подхвачен свежий файл: {found}")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(found), str(target))
@@ -1771,6 +1774,78 @@ def _click_save_button_pywinauto() -> bool:
         except Exception:
             continue
     return False
+
+
+def find_fresh_any_csv(since_ts: float, roots=None, exclude_dir=None):
+    """
+    Любой свежий .csv в местах сохранения Mango (запасной вариант, если
+    файл сохранился не под именем «История_вызовов…»). Нашу папку raw/
+    и наши mango_*.csv не трогаем; период потом проверит validate.
+    """
+    if roots is None:
+        roots = _mango_csv_roots()
+    excluded = None
+    if exclude_dir is not None:
+        try:
+            excluded = str(Path(exclude_dir).resolve())
+        except Exception:
+            excluded = str(exclude_dir)
+    best, best_mtime = None, None
+    for root in roots:
+        root = Path(root)
+        if not root.exists():
+            continue
+        for dirpath, dirnames, filenames in os.walk(str(root)):
+            rel = os.path.relpath(dirpath, str(root))
+            depth = 0 if rel == "." else rel.count(os.sep) + 1
+            if depth >= 4:
+                dirnames[:] = []
+            if excluded:
+                try:
+                    if str(Path(dirpath).resolve()) == excluded:
+                        dirnames[:] = []
+                        continue
+                except Exception:
+                    pass
+            for fn in filenames:
+                low = fn.lower()
+                if not low.endswith(".csv") or low.startswith("mango_"):
+                    continue
+                cand = Path(dirpath) / fn
+                try:
+                    st = cand.stat()
+                except OSError:
+                    continue
+                if st.st_size > 0 and st.st_mtime >= since_ts and \
+                        (best_mtime is None or st.st_mtime > best_mtime):
+                    best, best_mtime = cand, st.st_mtime
+    return best
+
+
+def _foreground_title_class():
+    """(заголовок, класс) переднего окна через Win32; ('',''), если нельзя."""
+    try:
+        hwnd = _foreground_hwnd()
+        if not hwnd:
+            return "", ""
+        title = _window_title(hwnd) or ""
+        buf = ctypes.create_unicode_buffer(256)
+        ctypes.windll.user32.GetClassNameW(int(hwnd), buf, 256)
+        return title.strip(), buf.value
+    except Exception:
+        return "", ""
+
+
+def _save_dialog_likely_open() -> bool:
+    """
+    Диалог сохранения открыт: видит UIA, или переднее окно — диалог
+    («Сохранение…» / класс #32770). UIA этот диалог может не видеть
+    вообще — тогда работает только передний план (Win32).
+    """
+    if save_dialog_present() is True:
+        return True
+    title, cls = _foreground_title_class()
+    return title.startswith("Сохранение") or "Сохран" in title or cls == "#32770"
 
 
 def _set_save_filename_every_way(pg, target: Path) -> bool:
@@ -1819,7 +1894,9 @@ def _set_save_filename_every_way(pg, target: Path) -> bool:
     # Элемент не нашёлся, но диалог, похоже, открыт (или UIA слеп):
     # фокус при открытии обычно уже в поле имени — вставка + проверка
     # чтением буфера обмена. Если диалог подтверждённо закрыт — не печатаем.
-    if save_dialog_present() is False:
+    if save_dialog_present() is False and not _save_dialog_likely_open():
+        print("    диалог сохранения не виден (UIA и передний план) — "
+              "ввод с клавиатуры пропущен")
         return False
     pg.hotkey("ctrl", "a")
     paste_text(pg, path_str)
@@ -1827,7 +1904,9 @@ def _set_save_filename_every_way(pg, target: Path) -> bool:
     pg.hotkey("ctrl", "a")
     pg.hotkey("ctrl", "c")
     time.sleep(0.15)
-    return _filename_field_ok(get_clipboard_text(), target)
+    actual = get_clipboard_text()
+    print(f"    поле имени по буферу обмена: {actual!r}")
+    return _filename_field_ok(actual, target)
 
 
 def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
@@ -1838,16 +1917,22 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
     по умолчанию от Mango.
 
     Если имя задать не удалось и файл ушёл под именем Mango в его папку —
-    сами находим свежий «История_вызовов_*.csv» и переносим на target,
-    вместо того чтобы вечно ждать свой файл (старое поведение).
+    сами находим свежий «История_вызовов_*.csv» (или любой свежий .csv)
+    и переносим на target, вместо того чтобы вечно ждать свой файл.
+
+    Диалог сохранения UIA может не видеть вообще (по логу от 22.12.2026
+    именно так) — тогда ориентируемся на переднее окно через Win32:
+    печатаем путь вслепую с проверкой буфером обмена и повторяем ввод,
+    если диалог подтверждённо на переднем плане.
     """
     target = Path(target)
     since_ts = time.time() - 20  # файл мог начаться писаться чуть раньше
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if save_dialog_present() is not False:
+        if _save_dialog_likely_open() or save_dialog_present() is not False:
             break
         time.sleep(0.5)
+    print(f"    диалог сохранения виден: {_save_dialog_likely_open()}")
 
     def _named_and_saved() -> bool:
         if _set_save_filename_every_way(pg, target):
@@ -1855,35 +1940,41 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
         else:
             print("    имя файла задать не удалось — сохраняю как есть "
                   "и подхвачу файл с именем Mango сам")
-        if not _click_save_button_pywinauto():
+        if _click_save_button_pywinauto():
+            pass
+        elif save_dialog_present() is not False or _save_dialog_likely_open():
             pg.press("enter")
+        else:
+            print("    диалог сохранения не виден — Enter не нажимаю")
         print("    сохраняю…")
         return wait_file_stable(target, 20, pg)
 
-    if _named_and_saved():
-        return True
-    if adopt_fresh_csv(target, since_ts):
-        print(f"    файл сохранился под именем Mango — перенёс в {target.name}")
-        return target.exists() and target.stat().st_size > 0
-    # Диалог, возможно, показывает ошибку («недопустимое имя»): снимок,
-    # закрыть её и повторить ввод один раз.
-    if save_dialog_present() is True:
-        save_debug_screenshot(pg)
-        pg.press("enter")  # закрыть возможную ошибку диалога
-        time.sleep(1.0)
-        if _named_and_saved():
-            return True
+    def _adopted() -> bool:
         if adopt_fresh_csv(target, since_ts):
             print(f"    файл сохранился под именем Mango — перенёс в "
                   f"{target.name}")
             return target.exists() and target.stat().st_size > 0
+        return False
+
+    if _named_and_saved():
+        return True
+    if _adopted():
+        return True
+    # Снимок текущего состояния: если диалог/ошибка на переднем плане —
+    # закрыть её и повторить ввод один раз.
+    save_debug_screenshot(pg)
+    if _save_dialog_likely_open():
+        pg.press("enter")  # закрыть возможную ошибку поверх диалога
+        time.sleep(1.0)
+        if _named_and_saved():
+            return True
+        if _adopted():
+            return True
     if wait_file_stable(target, min(int(timeout_sec), 60), pg):
         return True
-    if adopt_fresh_csv(target, since_ts):
-        print(f"    файл сохранился под именем Mango — перенёс в {target.name}")
-        return target.exists() and target.stat().st_size > 0
+    if _adopted():
+        return True
     return False
-
 
 def _top_level_titles(windows=None):
     """Заголовки всех top-level окон (детект «появилось новое окно»)."""
