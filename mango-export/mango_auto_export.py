@@ -706,6 +706,19 @@ def try_set_date_via_uia_sections(cfg, key, d) -> bool:
     return read_date_via_uia_sections(cfg, key) == d
 
 
+def _window_image():
+    """(PIL-снимок главного окна Mango, его rect) или (None, None).
+    Снимок через UIA окна: region-снимок pyautogui на левом мониторе
+    (минусовые координаты) даёт чёрный кадр."""
+    win = _uia_mango_main_window()
+    if win is None:
+        return None, None
+    try:
+        return win.capture_as_image(), win.rectangle()
+    except Exception:
+        return None, None
+
+
 def _field_crop(pg, cfg, key):
     """Снимок текстовой области поля даты (None — снимок недоступен)."""
     try:
@@ -714,9 +727,13 @@ def _field_crop(pg, cfg, key):
             return None
         lx, _ly = section_point(cfg, key, 0.0)
         rx, _ry = section_point(cfg, key, 1.0)
-        x1 = max(0, min(lx, rx) - 4)
+        x1 = min(lx, rx) - 4
         x2 = max(lx, rx) + 4
-        return pg.screenshot(region=(x1, xy[1] - 13, x2 - x1, 26))
+        img, rect = _window_image()
+        if img is not None and rect is not None:
+            return img.crop((x1 - rect.left, xy[1] - rect.top - 13,
+                             x2 - rect.left, xy[1] - rect.top + 13))
+        return pg.screenshot(region=(max(0, x1), xy[1] - 13, x2 - x1, 26))
     except Exception:
         return None
 
@@ -827,6 +844,20 @@ def popup_looks_open(pg, cfg: dict, field_key: str) -> bool:
         return False
 
 
+def _cell_shift(cfg, key, target, actual):
+    """
+    Вектор поправки клика по календарю: predicted(target) - predicted(actual).
+    None — месяцы разные (нужна навигация стрелками, не сдвиг по сетке).
+    """
+    if (actual.year, actual.month) != (target.year, target.month):
+        return None
+    t = calendar_cell_point(cfg, key, target)
+    a = calendar_cell_point(cfg, key, actual)
+    if t is None or a is None:
+        return None
+    return t[0] - a[0], t[1] - a[1]
+
+
 def fill_date(pg, cfg, key, label, d: date):
     """
     Поставить дату в поле Mango и ПРОВЕРИТЬ результат. Чек-лист способов
@@ -910,9 +941,12 @@ def fill_date(pg, cfg, key, label, d: date):
             f"её лог. Готовые кусочки при повторном запуске пропустятся сами.")
 
     def set_via_calendar():
-        # Закрыть попап, оставшийся от прошлого поля: Mango календарь
-        # по клику в день может не закрывать, и висящий попап перекрывает
-        # ввод следующего поля (клики/цифры уходят в календарь).
+        # Печать цифр этот виджет не принимает (проверено: focused=True,
+        # значение не меняется) — дата ставится ТОЛЬКО кликом по ячейке
+        # календаря. Попап может открываться не в калибровочной позиции
+        # (раньше клик по «04» давал 20.07), поэтому цикл замкнут на
+        # чтение поля: не та дата — сдвиг клика на разницу клеток и повтор;
+        # не тот месяц — клик по стрелке шапки попапа.
         pg.press("esc")
         time.sleep(0.2)
         for frac, digits in ((0.35, d.strftime("%m")), (0.65, d.strftime("%Y"))):
@@ -924,21 +958,39 @@ def fill_date(pg, cfg, key, label, d: date):
         pg.press("tab")
         time.sleep(0.3)
         bx, by = resolve_point(cfg, key + "_cal")
-        # Клик по секции года КАЛЕНДАРЬ мог уже открыть (бывало в практике).
-        # Кнопка календаря — тумблер: клик при открытом попапе его ЗАКРОЕТ,
-        # и клик по ячейке улетит в таблицу под попапом. Смотрим попап:
-        if not popup_looks_open(pg, cfg, key):
-            pg.click(bx, by)
-            time.sleep(0.7)
-        if not popup_looks_open(pg, cfg, key):
-            # Первый клик закрыл попап (тоггл) — открыть снова.
-            pg.click(bx, by)
-            time.sleep(0.7)
-        cell = calendar_cell_point(cfg, key, d)
-        if cell is not None:
-            pg.click(cell[0], cell[1])
+        adj = (0, 0)
+        for _attempt in range(4):
+            if not popup_looks_open(pg, cfg, key):
+                pg.click(bx, by)
+                time.sleep(0.7)
+            if not popup_looks_open(pg, cfg, key):
+                # Первый клик закрыл попап (тоггл) — открыть снова.
+                pg.click(bx, by)
+                time.sleep(0.7)
+            cell = calendar_cell_point(cfg, key, d)
+            if cell is None:
+                break
+            pg.click(cell[0] + adj[0], cell[1] + adj[1])
             time.sleep(0.5)
-        # Попап может остаться открытым — закрыть, чтобы не мешал следующему полю.
+            result, actual = verify_known()
+            if result is not False:
+                break  # True — готово; None — не читается, дальше проверит файл
+            shift = _cell_shift(cfg, key, d, actual)
+            if shift is not None:
+                adj = (adj[0] + shift[0], adj[1] + shift[1])
+                continue
+            # Месяц не тот — стрелка шапки календаря (попап открыт на actual).
+            origin = _calendar_origin(cfg, key)
+            base = calendar_cell_point(cfg, key, date(actual.year, actual.month, 1))
+            if origin is None or base is None:
+                break
+            _x1, _y1, dx, dy = origin
+            direction = 1 if (d.year, d.month) > (actual.year, actual.month) else -1
+            ax = base[0] + (3.8 * dx if direction > 0 else -1.8 * dx)
+            ay = base[1] - 1.15 * dy
+            pg.click(int(ax), int(ay))
+            time.sleep(0.5)
+            adj = (0, 0)
         if popup_looks_open(pg, cfg, key):
             pg.press("esc")
             time.sleep(0.3)
@@ -957,11 +1009,11 @@ def fill_date(pg, cfg, key, label, d: date):
         ("UIA-поле", lambda: try_set_date_via_uia(cfg, key, d), True),
         ("UIA-секции", lambda: try_set_date_via_uia_sections(cfg, key, d), True),
     ]
+    if cfg.get(key + "_cal") and cfg.get("calendar"):
+        setters.append(("календарь", set_via_calendar, False))
     if _has_two_edges(cfg, key):
         setters.append(("секции", type_by_sections, False))
         setters.append(("клавиатура", type_by_keyboard, False))
-        if cfg.get(key + "_cal") and cfg.get("calendar"):
-            setters.append(("календарь", set_via_calendar, False))
     else:
         setters.append(("ввод целиком", lambda: type_all_at_once("digits"), False))
         setters.append(("вставка целиком", lambda: type_all_at_once("paste"), False))
@@ -1022,23 +1074,24 @@ def fill_date(pg, cfg, key, label, d: date):
 
 def probe_date(cfg):
     """
-    Самопроверка полей дат на конкретной машине (режим --probe-date).
-    Ничего не выгружает и «Сформировать» не нажимает. Порядок попыток —
-    как в рабочем запуске: сначала ЧИСТЫЕ секции/клавиатура (активация
-    окна + Esc + клики), чтение между попытками — только через UIA,
-    без кликов по полю (клики чтения могли портить состояние виджета
-    и маскировать рабочие способы). Снимки — в debug\probe_*.png.
+    Полная самопроверка полей дат за ОДИН проход (режим --probe-date):
+    все варианты ввода по очереди, чтение — только через UIA без кликов.
+    Варианты: set_edit_text в трёх форматах; двойной клик+печать;
+    печать+Enter; pywinauto send_keys; календарь: дамп UIA попапа,
+    клик по UIA-ячейке, клик по её координатам, стрелка месяца.
+    Ничего не выгружает, «Сформировать» не нажимает.
+    Снимки полей — в debug\probe_*.png.
     """
     if resolve_point(cfg, "date_from") is None \
             or resolve_point(cfg, "date_to") is None:
         print("Сначала калибровка полей дат (calibrate.bat), потом --probe-date.")
         return 2
     pg = gui()
-    print("САМОПРОВЕРКА ПОЛЕЙ ДАТ. Mango открыт на «Истории вызовов», "
-          "окно развёрнуто и НЕ перекрыто другими окнами. "
-          "Не трогайте мышь и клавиатуру ~минуту.")
-    print("Скрипт будет ставить 03.07.2026 в «с» и 04.07.2026 в «по» "
-          "разными способами и перечитывать поле после каждого.")
+    print("ПОЛНАЯ ПРОВЕРКА ПОЛЕЙ ДАТ — все варианты за один проход. "
+          "Mango открыт на «Истории вызовов», окно развёрнуто и НЕ "
+          "перекрыто. Не трогайте мышь и клавиатуру 2-3 минуты.")
+    print("Цели: «с» -> 03.07.2026, «по» -> 04.07.2026. После каждого "
+          "варианта поле перечитывается через UIA.")
     try:
         import pywinauto
         print(f"pywinauto: установлен "
@@ -1046,8 +1099,6 @@ def probe_date(cfg):
     except Exception as exc:
         print(f"pywinauto: НЕ установлен ({exc}). Выполните в папке скрипта:")
         print("    pip install -r requirements.txt")
-        print("(без него чтение полей через UIA недоступно — проверка "
-              "получится слепой: только снимки и проверка по файлу)")
     time.sleep(2)
     minimized = minimize_console()
     print(f"Активация окна Mango: {activate_mango_window(pg)} | "
@@ -1063,17 +1114,6 @@ def probe_date(cfg):
             except Exception:
                 pass
 
-    def save_window(key, tag):
-        try:
-            rect = window_rect()
-            if rect is None:
-                return
-            pg.screenshot(region=(rect.left, rect.top,
-                                  rect.width(), rect.height())).save(
-                debug_dir / f"probe_{key}_{tag}.png")
-        except Exception:
-            pass
-
     try:
         win = _uia_mango_main_window()
         print(f"\nUIA главное окно Mango: "
@@ -1081,60 +1121,8 @@ def probe_date(cfg):
         for key, label, target in (("date_from", "с", date(2026, 7, 3)),
                                    ("date_to", "по", date(2026, 7, 4))):
             xy = resolve_point(cfg, key)
+            bx, by = resolve_point(cfg, key + "_cal")
             print(f"\n=== поле «{label}» -> цель {target:%d.%m.%Y} ===")
-            print(f"    точка поля: {xy}, секции .10/.35/.65: "
-                  f"{section_point(cfg, key, 0.10)} "
-                  f"{section_point(cfg, key, 0.35)} "
-                  f"{section_point(cfg, key, 0.65)}")
-            if win is not None:
-                lx, _ = section_point(cfg, key, 0.0)
-                rx, _ = section_point(cfg, key, 1.0)
-                x1, x2 = min(lx, rx) - 10, max(lx, rx) + 60
-                y1, y2 = xy[1] - 25, xy[1] + 25
-                shown = 0
-                try:
-                    for el in win.descendants():
-                        try:
-                            rect = el.rectangle()
-                            cx = (rect.left + rect.right) // 2
-                            cy = (rect.top + rect.bottom) // 2
-                            if not (x1 <= cx <= x2 and y1 <= cy <= y2):
-                                continue
-                            txt = (el.window_text() or "").strip()
-                            if txt or shown < 3:
-                                print(f"    UIA у поля: "
-                                      f"{el.element_info.control_type} "
-                                      f"имя={el.element_info.name!r} "
-                                      f"текст={txt!r} rect={rect}")
-                                shown += 1
-                                if shown >= 40:
-                                    break
-                        except Exception:
-                            continue
-                except Exception as exc:
-                    print(f"    UIA дамп не удался: {exc}")
-            el0, _parsed0 = _uia_date_edit_at(xy[0], xy[1])
-            if el0 is not None:
-                try:
-                    r0 = el0.rectangle()
-                    center0 = ((r0.left + r0.right) // 2,
-                               (r0.top + r0.bottom) // 2)
-                    for tag2, pt2 in (("секция дня",
-                                       section_point(cfg, key, 0.10)),
-                                      ("центр поля (UIA)", center0)):
-                        pg.moveTo(pt2[0], pt2[1])
-                        time.sleep(0.3)
-                        pos2 = pg.position()
-                        print(f"    мышь {tag2}: заказано {pt2}, "
-                              f"факт ({pos2.x},{pos2.y})")
-                    en = getattr(el0, "is_enabled", None)
-                    hf = getattr(el0, "has_keyboard_focus", None)
-                    print(f"    элемент поля: enabled="
-                          f"{en() if en else '?'} focused="
-                          f"{hf() if hf else '?'}")
-                except Exception as exc:
-                    print(f"    тест координат не удался: {exc}")
-
             works = []
 
             def uread(tag):
@@ -1148,79 +1136,229 @@ def probe_date(cfg):
                       f"foreground: {_window_title(_foreground_hwnd())!r}")
                 return val
 
-            def attempt(tag, fn):
-                activate_mango_window(pg)
-                pg.press("esc")
-                time.sleep(0.15)
-                fn()
-                time.sleep(0.4)
-                val = uread(tag)
-                if val == target:
+            def variant(tag, fn):
+                print(f"  -- вариант: {tag}")
+                try:
+                    activate_mango_window(pg)
+                    pg.press("esc")
+                    time.sleep(0.15)
+                    fn()
+                    time.sleep(0.4)
+                except Exception as exc:
+                    print(f"    вариант упал: {exc!r}")
+                    return False
+                ok = uread(tag) == target
+                print(f"    вариант {tag}: {'РАБОТАЕТ' if ok else 'нет'}")
+                if ok:
                     works.append(tag)
-                return val
+                return ok
 
-            uread("до")
+            def el_now():
+                elx, _v = _uia_date_edit_at(xy[0], xy[1])
+                return elx
+
+            uread("старт")
             save_crop(key, "before")
 
-            def do_sections():
-                for frac, digits in ((0.10, target.strftime("%d")),
-                                     (0.35, target.strftime("%m")),
-                                     (0.65, target.strftime("%Y"))):
-                    sx, sy = section_point(cfg, key, frac)
+            # Варианты записи через UIA в разных форматах.
+            for fmt_name, fmt in (("set_edit_text ДД.ММ.ГГГГ", "%d.%m.%Y"),
+                                  ("set_edit_text цифры", "%d%m%Y"),
+                                  ("set_edit_text ISO", "%Y-%m-%d")):
+                def do_set(fmt=fmt):
+                    elx = el_now()
+                    if elx is not None:
+                        elx.set_edit_text(target.strftime(fmt))
+                variant(fmt_name, do_set)
+
+            # Двойной клик по секции дня + печать.
+            def do_dblclick():
+                sx, sy = section_point(cfg, key, 0.10)
+                try:
+                    pg.doubleClick(sx, sy)
+                except Exception:
                     pg.click(sx, sy)
-                    time.sleep(0.25)
-                    pg.write(digits, interval=0.05)
-                    time.sleep(0.1)
+                    pg.click(sx, sy)
+                time.sleep(0.3)
+                pg.write(target.strftime("%d%m%Y"), interval=0.09)
                 pg.press("tab")
+            variant("двойной клик+печать", do_dblclick)
 
-            attempt("чистые секции", do_sections)
-            save_crop(key, "sections")
-            save_window(key, "window_after_sections")
-
-            def do_keyboard():
+            # Печать + Enter вместо Tab.
+            def do_enter():
                 sx, sy = section_point(cfg, key, 0.10)
                 pg.click(sx, sy)
                 time.sleep(0.3)
                 pg.write(target.strftime("%d%m%Y"), interval=0.09)
-                time.sleep(0.2)
-                pg.press("tab")
+                pg.press("enter")
+            variant("печать+Enter", do_enter)
 
-            attempt("чистая клавиатура", do_keyboard)
-            save_crop(key, "keyboard")
-
-            def do_uia_click():
-                if el0 is not None:
-                    try:
-                        el0.click_input()
-                    except Exception:
-                        pass
+            # pywinauto send_keys после UIA-клика по элементу.
+            def do_sendkeys():
+                elx = el_now()
+                if elx is not None:
+                    elx.click_input()
                 time.sleep(0.3)
-                pg.write(target.strftime("%d%m%Y"), interval=0.09)
-                time.sleep(0.2)
+                from pywinauto.keyboard import send_keys
+                send_keys(target.strftime("%d%m%Y"))
                 pg.press("tab")
+            variant("UIA-клик+send_keys", do_sendkeys)
 
-            attempt("UIA-клик+клавиатура", do_uia_click)
-            save_crop(key, "uiaclick")
+            # Календарь: открыть, дамп попапа, клики по ячейке.
+            def popup_elements():
+                lx, _ly = section_point(cfg, key, 0.0)
+                x1, x2 = lx - 80, lx + 480
+                y1, y2 = xy[1] - 10, xy[1] + 430
+                found = []
+                for w in (_uia_windows() or []):
+                    try:
+                        wr = w.rectangle()
+                    except Exception:
+                        continue
+                    if wr.right < x1 or wr.left > x2 \
+                            or wr.bottom < y1 or wr.top > y2:
+                        continue
+                    try:
+                        els = w.descendants()
+                    except Exception:
+                        continue
+                    for el in els:
+                        try:
+                            r = el.rectangle()
+                            cx = (r.left + r.right) // 2
+                            cy = (r.top + r.bottom) // 2
+                            if x1 <= cx <= x2 and y1 <= cy <= y2:
+                                found.append(el)
+                        except Exception:
+                            continue
+                return found
 
-            print(f"    UIA-поле целиком (set): "
-                  f"{try_set_date_via_uia(cfg, key, target)}")
-            if uread("после UIA-поля") == target:
-                works.append("UIA-поле целиком")
+            def find_by_text(els, texts, names=()):
+                best = None
+                for el in els:
+                    try:
+                        txt = (el.window_text() or "").strip()
+                        nm = (el.element_info.name or "").strip()
+                        if txt in texts or nm in texts or \
+                                any(s in nm.lower() for s in names):
+                            r = el.rectangle()
+                            area = r.width() * r.height()
+                            if best is None or area < best[0]:
+                                best = (area, el)
+                    except Exception:
+                        continue
+                return best[1] if best else None
 
-            clip = None
-            if hasattr(ctypes, "windll"):
-                clip = _parse_field_date(_read_field_text(pg, xy[0], xy[1]))
-            print(f"    [буфер в конце] UIA-поле: {read_date_via_uia(cfg, key)} "
-                  f"| буфер: {clip}")
+            def el_center(el):
+                r = el.rectangle()
+                return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+            def open_calendar():
+                if not popup_looks_open(pg, cfg, key):
+                    pg.click(bx, by)
+                    time.sleep(0.8)
+                if not popup_looks_open(pg, cfg, key):
+                    pg.click(bx, by)
+                    time.sleep(0.8)
+
+            def do_calendar():
+                open_calendar()
+                els = popup_elements()
+                print(f"    попап: UIA-элементов в области: {len(els)}")
+                for el in els[:150]:
+                    try:
+                        print(f"    UIA попап: "
+                              f"{el.element_info.control_type} "
+                              f"имя={el.element_info.name!r} "
+                              f"текст={(el.window_text() or '').strip()!r} "
+                              f"rect={el.rectangle()}")
+                    except Exception:
+                        continue
+                cell = find_by_text(els, {str(target.day)})
+                if cell is None:
+                    print("    ячейка дня в UIA не нашлась")
+                    return
+                try:
+                    cell.click_input()
+                except Exception as exc:
+                    print(f"    UIA-клик по ячейке упал: {exc!r}")
+                time.sleep(0.4)
+                if uread("календарь UIA-ячейка") != target:
+                    cx, cy = el_center(cell)
+                    pg.click(cx, cy)
+                    time.sleep(0.4)
+                pg.press("esc")
+
+            cal_ok = variant("календарь UIA-ячейка", do_calendar)
+
+            # Стрелка месяца: месяц+1 через «>», затем обратно.
+            def do_arrow():
+                open_calendar()
+                els = popup_elements()
+                arrow = find_by_text(els, {">", "›", "»"},
+                                     ("след", "вперёд", "вперед",
+                                      "next", "forward"))
+                if arrow is None:
+                    print("    стрелка > в UIA не нашлась")
+                    return
+                try:
+                    arrow.click_input()
+                except Exception:
+                    pg.click(*el_center(arrow))
+                time.sleep(0.5)
+                els = popup_elements()
+                cell = find_by_text(els, {str(target.day)})
+                if cell is not None:
+                    try:
+                        cell.click_input()
+                    except Exception:
+                        pg.click(*el_center(cell))
+                time.sleep(0.4)
+                val = uread("стрелка месяца >")
+                want_month = (target.month % 12) + 1
+                if val is not None and val.month == want_month \
+                        and val.day == target.day:
+                    works.append("стрелка месяца >")
+                    print("    вариант стрелка месяца >: РАБОТАЕТ")
+                # Назад, чтобы оставить целевую дату.
+                try:
+                    open_calendar()
+                    els = popup_elements()
+                    back = find_by_text(els, {"<", "‹", "«"},
+                                        ("назад", "prev", "back"))
+                    if back is not None:
+                        try:
+                            back.click_input()
+                        except Exception:
+                            pg.click(*el_center(back))
+                        time.sleep(0.5)
+                        els = popup_elements()
+                        cell = find_by_text(els, {str(target.day)})
+                        if cell is not None:
+                            try:
+                                cell.click_input()
+                            except Exception:
+                                pg.click(*el_center(cell))
+                except Exception:
+                    pass
+                pg.press("esc")
+
+            if cal_ok or True:
+                print("  -- вариант: стрелка месяца >")
+                try:
+                    activate_mango_window(pg)
+                    do_arrow()
+                except Exception as exc:
+                    print(f"    вариант упал: {exc!r}")
+
+            save_crop(key, "after")
             verdict = ("РАБОТАЮТ: " + ", ".join(works)) if works else \
-                "НИ ОДИН способ не изменил поле"
+                "НИ ОДИН вариант не изменил поле"
             print(f"=== поле «{label}»: {verdict} ===")
-            print(f"    снимки: {debug_dir} (probe_{key}_*.png)")
     finally:
         if minimized:
             restore_console()
-    print("\nИтог: в строках выше — каким способом прочиталась целевая "
-          "дата. Пришлите этот лог целиком.")
+    print("\nИтог: пришлите этот лог целиком — по нему видно, каким "
+          "вариантом дата ставится на вашей машине.")
     return 0
 
 

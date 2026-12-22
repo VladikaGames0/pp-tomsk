@@ -159,9 +159,10 @@ class ChunkRangesTest(unittest.TestCase):
         # календарь поля «с» сдвинут на разницу кнопок (400-600 = -200)
         self.assertEqual(cell(cfg, "date_from", date(2026, 7, 2)), (340, 300))
 
-    def test_fill_date_calendar_wrong_value_retries_by_sections(self):
-        # Календарный клик лёг мимо (в поле 20.07 вместо 04.07): fill_date
-        # перечитывает поле, видит несоответствие и повторяет ввод по секциям.
+    def test_fill_date_calendar_closed_loop_corrects_click(self):
+        # Клик по ячейке календаря лёг мимо (04.07 -> 20.07): замкнутый цикл
+        # перечитывает поле через UIA и сдвигает клик на разницу клеток
+        # predicted(04.07)-predicted(20.07) = (+200,-114), повтор попадает.
         class FakePG:
             def __init__(self):
                 self.written = []
@@ -182,17 +183,37 @@ class ChunkRangesTest(unittest.TestCase):
         cfg["calendar"] = {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38}
         orig = (auto.try_set_date_via_uia, auto.read_date_via_uia,
                 auto.popup_looks_open)
-        reads = iter([date(2026, 7, 20), date(2026, 7, 4)])  # мимо -> верно
+        # внутри цикла: 20.07 (мимо) -> 04.07 (исправлено); снаружи: 04.07
+        reads = iter([date(2026, 7, 20), date(2026, 7, 4), date(2026, 7, 4)])
         try:
             auto.try_set_date_via_uia = lambda *a: False
             auto.read_date_via_uia = lambda cfg_, key_: next(reads)
             auto.popup_looks_open = lambda pg_, cfg_, key_: False
             pg = FakePG()
             auto.fill_date(pg, cfg, "date_to", "по", date(2026, 7, 4))
-            self.assertIn("04", pg.written)  # день допечатан секциями
+            self.assertIn((620, 300), pg.clicks)   # предсказанная ячейка 04.07
+            self.assertIn((820, 186), pg.clicks)   # скорректированная
         finally:
             (auto.try_set_date_via_uia, auto.read_date_via_uia,
              auto.popup_looks_open) = orig
+
+    def test_cell_shift_math(self):
+        cfg = {
+            "date_from_cal": {"x": 400, "y": 100},
+            "date_to_cal": {"x": 600, "y": 100},
+            "calendar": {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38},
+        }
+        # 04.07 (620,300) минус 20.07 (420,414) = (+200,-114)
+        self.assertEqual(
+            auto._cell_shift(cfg, "date_to", date(2026, 7, 4),
+                             date(2026, 7, 20)), (200, -114))
+        self.assertEqual(
+            auto._cell_shift(cfg, "date_to", date(2026, 7, 4),
+                             date(2026, 7, 4)), (0, 0))
+        # другой месяц — не сдвиг по сетке, а навигация стрелкой
+        self.assertIsNone(
+            auto._cell_shift(cfg, "date_to", date(2026, 7, 4),
+                             date(2026, 8, 20)))
 
     def test_fill_date_wrong_value_every_time_fails_fast(self):
         # Поле стабильно читается, но значение не то: остановка с ошибкой
