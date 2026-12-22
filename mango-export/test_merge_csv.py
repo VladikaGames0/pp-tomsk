@@ -82,7 +82,7 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertEqual(chunks, [(date(2026, 7, 30), date(2026, 7, 31)),
                                   (date(2026, 8, 1), date(2026, 8, 2))])
         self.assertEqual(auto.chunk_filename(*chunks[0]),
-                         "История_вызовов_2026-07-30_2026-07-31.csv")
+                         "mango_2026-07-30_2026-07-31.csv")
 
     def test_invalid(self):
         with self.assertRaises(ValueError):
@@ -158,6 +158,28 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertEqual(cell(cfg, "date_to", date(2026, 8, 1)), (620, 300))
         # календарь поля «с» сдвинут на разницу кнопок (400-600 = -200)
         self.assertEqual(cell(cfg, "date_from", date(2026, 7, 2)), (340, 300))
+
+    def test_paste_text_fallback_and_clipboard_api_on_linux(self):
+        # Вне Windows буфер недоступен: set/get возвращают False/None без падений,
+        # paste_text уходит в печать с клавиатуры (ASCII-пути при этом целы).
+        if auto.set_clipboard_text("probe"):
+            self.skipTest("на этой машине буфер обмена работает — fallback не нужен")
+        self.assertFalse(auto.set_clipboard_text("abc"))
+        self.assertIsNone(auto.get_clipboard_text())
+
+        class FakePG:
+            def __init__(self):
+                self.written = []
+                self.hotkeys = []
+            def hotkey(self, *keys):
+                self.hotkeys.append(keys)
+            def write(self, text, interval=0.0):
+                self.written.append(text)
+
+        pg = FakePG()
+        ok = auto.paste_text(pg, r"C:\mango\raw\mango_2026-07-01_2026-07-02.csv")
+        self.assertFalse(ok)  # буфера нет -> fallback-печать
+        self.assertEqual(pg.written, [r"C:\mango\raw\mango_2026-07-01_2026-07-02.csv"])
 
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:

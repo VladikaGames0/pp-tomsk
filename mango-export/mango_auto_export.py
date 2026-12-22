@@ -93,7 +93,9 @@ def chunk_ranges(start: date, end: date, days: int):
 
 
 def chunk_filename(d1: date, d2: date) -> str:
-    return f"История_вызовов_{d1:%Y-%m-%d}_{d2:%Y-%m-%d}.csv"
+    # Только ASCII: имя вводится в диалог сохранения Windows, где кириллица
+    # при печати (fallback без буфера) теряется и файл не создаётся.
+    return f"mango_{d1:%Y-%m-%d}_{d2:%Y-%m-%d}.csv"
 
 
 def resolve_dir(value) -> Path:
@@ -193,11 +195,30 @@ def click_point(pg, cfg, key, label):
     pg.click(xy[0], xy[1])
 
 
+def _clipboard_api():
+    """user32/kernel32 с правильными типами указателей (c_void_p обязателен:
+    без restype ctypes считает указатели 32-битными и хендлы обрезаются —
+    на 64-битной Windows буфер обмена при этом молча не работает)."""
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint32, ctypes.c_size_t]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.GetClipboardData.argtypes = [ctypes.c_uint]
+    user32.OpenClipboard.restype = ctypes.c_bool
+    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    return user32, kernel32
+
+
 def set_clipboard_text(text: str) -> bool:
     """Положить текст в буфер обмена Windows (надёжно вводит кириллицу)."""
     try:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32, kernel32 = _clipboard_api()
         if not user32.OpenClipboard(None):
             return False
         try:
@@ -218,19 +239,10 @@ def set_clipboard_text(text: str) -> bool:
         return False
 
 
-def paste_text(pg, text: str):
-    """Вставить текст в диалог сохранения windows через буфер обмена."""
-    if set_clipboard_text(text):
-        pg.hotkey("ctrl", "v")
-    else:  # запасной вариант: прямая печать (кириллица зависит от раскладки)
-        pg.write(text, interval=0.02)
-
-
 def get_clipboard_text():
     """Текст из буфера обмена Windows или None, если недоступен."""
     try:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32, kernel32 = _clipboard_api()
         if not user32.OpenClipboard(None):
             return None
         try:
@@ -246,6 +258,34 @@ def get_clipboard_text():
                 kernel32.GlobalUnlock(handle)
         finally:
             user32.CloseClipboard()
+    except Exception:
+        return None
+
+
+def paste_text(pg, text: str) -> bool:
+    """
+    Вставить текст из буфера обмена, проверив чтение обратно.
+    True — вставка подтверждена буфером; False — не удалось, текст напечатан
+    с клавиатуры (кириллица при этом может потеряться: имена файлов ASCII).
+    """
+    for _ in range(3):
+        if set_clipboard_text(text) and get_clipboard_text() == text:
+            pg.hotkey("ctrl", "v")
+            return True
+        time.sleep(0.2)
+    pg.write(text, interval=0.02)
+    return False
+
+
+def save_debug_screenshot(pg):
+    """Полный снимок экрана в папку debug (диагностика диалога сохранения)."""
+    try:
+        outdir = SCRIPT_DIR / "debug"
+        outdir.mkdir(exist_ok=True)
+        path = outdir / f"save_dialog_{time.strftime('%H%M%S')}.png"
+        pg.screenshot().save(path)
+        print(f"    снимок экрана для проверки: {path}")
+        return path
     except Exception:
         return None
 
@@ -744,13 +784,27 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
             time.sleep(cfg["save_dialog_wait_sec"])
 
             # Диалог сохранения Windows: фокус в «Имя файла» (Alt+N), вставить
-            # полный путь через буфер обмена (кириллица в пути не ломается) и Enter.
-            pg.hotkey("alt", "n")
-            pg.hotkey("ctrl", "a")
-            paste_text(pg, str(target))
-            pg.press("enter")
-            print("    сохраняю…")
-            if not wait_file_stable(target, cfg["file_wait_timeout_sec"], pg):
+            # полный путь через буфер обмена и Enter. Если диалог ругнулся
+            # («Недопустимое имя файла») — снимок в debug, закрыть ошибку
+            # и повторить ввод пути ещё раз, вместо минут ожидания.
+            saved = False
+            for attempt in range(2):
+                pg.hotkey("alt", "n")
+                pg.hotkey("ctrl", "a")
+                paste_text(pg, str(target))
+                pg.press("enter")
+                print("    сохраняю…")
+                wait_sec = 25 if attempt == 0 else cfg["file_wait_timeout_sec"]
+                if wait_file_stable(target, wait_sec, pg):
+                    saved = True
+                    break
+                if attempt == 0:
+                    print("    файл не появился за 25 сек — снимок экрана, "
+                          "закрываю возможную ошибку диалога и повторяю ввод пути")
+                    save_debug_screenshot(pg)
+                    pg.press("enter")
+                    time.sleep(1.0)
+            if not saved:
                 raise RuntimeError(
                     f"Файл {target.name} не появился за "
                     f"{cfg['file_wait_timeout_sec']} сек. Проверьте диалог "
