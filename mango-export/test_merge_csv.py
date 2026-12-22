@@ -284,6 +284,39 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertEqual(auto._pixel_diff(None, (0, 0, 0)), 0)
         self.assertEqual(auto._pixel_diff((0, 0, 0, 255), (0, 0, 0)), 0)
 
+    def test_assemble_section_date(self):
+        self.assertEqual(auto._assemble_section_date(["03", "07", "2026"]),
+                         date(2026, 7, 3))
+        self.assertEqual(auto._assemble_section_date(["3", "7", "2026"]),
+                         date(2026, 7, 3))
+        self.assertIsNone(auto._assemble_section_date(["03", "07"]))
+        self.assertIsNone(auto._assemble_section_date(["99", "07", "2026"]))
+        self.assertIsNone(auto._assemble_section_date(["2026", "07", "03"]))
+        self.assertIsNone(auto._assemble_section_date([]))
+
+    def test_crop_diff_mean(self):
+        class FakeImg:
+            def __init__(self, data):
+                self._data = data
+            def tobytes(self):
+                return self._data
+
+        a = FakeImg(bytes([0, 0, 0, 255]))
+        self.assertEqual(auto._crop_diff_mean(a, FakeImg(bytes([0, 0, 0, 255]))),
+                         0.0)
+        self.assertEqual(auto._crop_diff_mean(a, FakeImg(bytes([10, 10, 10, 255]))),
+                         7.5)
+        self.assertEqual(auto._crop_diff_mean(a, FakeImg(bytes([0]))),
+                         float("inf"))
+        self.assertIsNone(auto._crop_diff_mean(None, a))
+        self.assertIsNone(auto._crop_diff_mean(a, None))
+
+    def test_uia_sections_degrade(self):
+        cfg = {"date_to": {"x": 550, "x_right": 650, "y": 100}}
+        self.assertIsNone(auto.read_date_via_uia_sections(cfg, "date_to"))
+        self.assertFalse(auto.try_set_date_via_uia_sections(
+            cfg, "date_to", date(2026, 7, 4)))
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"

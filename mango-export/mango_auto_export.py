@@ -532,9 +532,136 @@ def try_set_date_via_uia(cfg, key, d) -> bool:
     return read_date_via_uia(cfg, key) == d
 
 
+def _assemble_section_date(texts):
+    """['03','07','2026'] (день, месяц, год по порядку) -> date; иначе None."""
+    if len(texts) < 3:
+        return None
+    try:
+        return date(int(texts[2]), int(texts[1]), int(texts[0]))
+    except (ValueError, TypeError):
+        return None
+
+
+def _uia_section_elements(cfg, key):
+    """
+    [(текст, элемент), ...] числовых секций поля даты, отсортированных по x.
+    Qt-виджет даты может отдавать в UIA не поле целиком, а три спинбокса
+    секций («03», «07», «2026») — их и ищем в окрестности калиброванного поля.
+    """
+    xy = resolve_point(cfg, key)
+    if xy is None:
+        return []
+    win = _uia_mango_main_window()
+    if win is None:
+        return []
+    try:
+        lx, _ly = section_point(cfg, key, 0.0)
+        rx, _ry = section_point(cfg, key, 1.0)
+    except Exception:
+        return []
+    x1, x2 = min(lx, rx) - 6, max(lx, rx) + 6
+    y1, y2 = xy[1] - 16, xy[1] + 16
+    found = []
+    try:
+        elements = win.descendants()
+    except Exception:
+        return []
+    for el in elements:
+        try:
+            rect = el.rectangle()
+            cx = (rect.left + rect.right) // 2
+            cy = (rect.top + rect.bottom) // 2
+            if not (x1 <= cx <= x2 and y1 <= cy <= y2):
+                continue
+            txt = (el.window_text() or "").strip()
+        except Exception:
+            continue
+        if re.fullmatch(r"\d{1,4}", txt):
+            found.append((cx, txt, el))
+    found.sort(key=lambda t: t[0])
+    result, seen = [], set()
+    for cx, txt, el in found:
+        if (cx, txt) in seen:
+            continue
+        seen.add((cx, txt))
+        result.append((txt, el))
+    return result
+
+
+def read_date_via_uia_sections(cfg, key):
+    """Дата, собранная из UIA-секций поля (день/месяц/год), или None."""
+    texts = [t for t, _el in _uia_section_elements(cfg, key)]
+    return _assemble_section_date(texts)
+
+
+def try_set_date_via_uia_sections(cfg, key, d) -> bool:
+    """
+    Задать дату по секциям через UIA-спинбоксы и перечитать секции обратно.
+    True только если все три секции легли верно. Секции не нашлись или
+    не собираются в дату — не трогаем (уйдёт в клики/клавиатуру).
+    """
+    elements = _uia_section_elements(cfg, key)
+    if len(elements) < 3:
+        return False
+    if _assemble_section_date([t for t, _el in elements]) is None:
+        return False
+    parts = (d.strftime("%d"), d.strftime("%m"), d.strftime("%Y"))
+    for (_txt, el), part in zip(elements[:3], parts):
+        try:
+            el.set_focus()
+        except Exception:
+            pass
+        try:
+            el.set_edit_text(part)
+        except Exception:
+            try:
+                el.type_keys("^a")
+                el.type_keys(part)
+            except Exception:
+                return False
+    try:
+        elements[2][1].type_keys("{Tab}")
+    except Exception:
+        pass
+    return read_date_via_uia_sections(cfg, key) == d
+
+
+def _field_crop(pg, cfg, key):
+    """Снимок текстовой области поля даты (None — снимок недоступен)."""
+    try:
+        xy = resolve_point(cfg, key)
+        if xy is None:
+            return None
+        lx, _ly = section_point(cfg, key, 0.0)
+        rx, _ry = section_point(cfg, key, 1.0)
+        x1 = max(0, min(lx, rx) - 4)
+        x2 = max(lx, rx) + 4
+        return pg.screenshot(region=(x1, xy[1] - 13, x2 - x1, 26))
+    except Exception:
+        return None
+
+
+def _crop_diff_mean(a, b):
+    """Среднее отличие снимков по каналам; None — сравнить не вышло."""
+    if a is None or b is None:
+        return None
+    try:
+        ba, bb = a.tobytes(), b.tobytes()
+    except Exception:
+        return None
+    if len(ba) != len(bb):
+        return float("inf")
+    if not ba:
+        return 0.0
+    return sum(abs(x - y) for x, y in zip(ba, bb)) / len(ba)
+
+
 def read_date_field(pg, cfg, key):
-    """Best-effort чтение поля даты: сначала UIA, потом буфер. None — не вышло."""
+    """Best-effort чтение поля даты: UIA-поле -> UIA-секции -> буфер. None — не вышло."""
     parsed = read_date_via_uia(cfg, key)
+    if parsed is not None:
+        return parsed
+    parsed = read_date_via_uia_sections(cfg, key)
     if parsed is not None:
         return parsed
     xy = resolve_point(cfg, key)
@@ -622,21 +749,21 @@ def popup_looks_open(pg, cfg: dict, field_key: str) -> bool:
 
 def fill_date(pg, cfg, key, label, d: date):
     """
-    Поставить дату в поле Mango и ПРОВЕРИТЬ результат перечиткой поля.
-    Раньше календарный путь проверки не имел: клик по ячейке улетал
-    мимо (попап не закрылся после прошлого поля / кнопка-календарь —
-    тумблер и второй клик закрывал попап), в поле оставалось чужое
-    число (20.07 вместо 04.07) — и скрипт молча шёл выгружать не тот
-    период. Теперь: не совпало — повтор другим способом; всё равно
-    не совпало (поле читается, но там другое) — падаем ДО «Сформировать».
-
-    Способы по порядку надёжности:
-      0) UIA: задать в поле напрямую и перечитать (если pywinauto видит поле);
-      1) месяц/год по секциям, день — клик по числу в календаре;
-      2) все три секции цифрами по отдельности;
-      3) цифры/вставка в поле целиком (старая одноточечная калибровка).
-    Поле не перечиталось вовсе (Ctrl+C игнорируется, UIA не видит) —
-    не падаем: период проверит validate_chunk_file() по скачанному файлу.
+    Поставить дату в поле Mango и ПРОВЕРИТЬ результат. Чек-лист способов
+    (по порядку), каждый проверяется перечиткой поля (UIA-поле ->
+    UIA-секции -> буфер обмена):
+      0) UIA напрямую в поле целиком;
+      1) UIA по трём спинбоксам секций;
+      2) клики по трём секциям, цифры в каждую;
+      3) один клик в секцию дня и цифры ДДММГГГГ подряд;
+      4) месяц/год по секциям + день кликом в календаре.
+    Прочиталось верно — готово. Прочиталось НЕверное значение (бывало
+    20.07 вместо 04.07) — способ бракуется, пробуем следующий; если
+    все дали неверное — падаем ДО «Сформировать». Поле не читается
+    ни одним каналом — проверка стабильностью: тот же ввод повторно
+    должен дать тот же снимок поля; стабильно — принимаем, нестабильно —
+    следующий способ. Снимок тоже недоступен — старое поведение:
+    продолжаем, период в конце проверит validate_chunk_file().
     """
     xy = resolve_point(cfg, key)
     if xy is None:
@@ -661,6 +788,20 @@ def fill_date(pg, cfg, key, label, d: date):
         pg.press("tab")
         time.sleep(0.3)
 
+    def type_by_keyboard():
+        # Один клик в секцию дня (frac 0.10 надёжно внутри «ДД»), затем
+        # все цифры подряд: виджет сам продвигает секции день->месяц->год.
+        if _has_two_edges(cfg, key):
+            sx, sy = section_point(cfg, key, 0.10)
+        else:
+            sx, sy = xy
+        pg.click(sx, sy)
+        time.sleep(0.3)
+        pg.write(d.strftime("%d%m%Y"), interval=0.09)
+        time.sleep(0.2)
+        pg.press("tab")
+        time.sleep(0.3)
+
     def type_all_at_once(mode):
         pg.click(xy[0], xy[1])
         time.sleep(0.3)
@@ -673,8 +814,7 @@ def fill_date(pg, cfg, key, label, d: date):
         time.sleep(0.3)
 
     def verify_known():
-        """(True/False/None, фактическая дата): поле прочитано и совпало /
-        прочитано иное / не прочиталось."""
+        """(True/False/None, фактическая дата): совпало / иное / не прочиталось."""
         actual = read_date_field(pg, cfg, key)
         if actual is None:
             return None, None
@@ -684,10 +824,10 @@ def fill_date(pg, cfg, key, label, d: date):
         raise RuntimeError(
             f"Дата «{label}» не ставится: нужно {expected_text}, "
             f"а в поле — {fmt(actual)}. «Сформировать» не нажимаю, "
-            f"чтобы не выгрузить чужой период. Перекалибруйте поля дат "
-            f"и сетку календаря (calibrate.bat): окно Mango — как при "
-            f"работе (развёрнуто, масштаб экрана 100%). Готовые кусочки "
-            f"при повторном запуске пропустятся сами.")
+            f"чтобы не выгрузить чужой период. Запустите самопроверку: "
+            f"python mango_auto_export.py --probe-date (она покажет, каким "
+            f"способом поле вашей машины ставится и читается) и пришлите "
+            f"её лог. Готовые кусочки при повторном запуске пропустятся сами.")
 
     def set_via_calendar():
         # Закрыть попап, оставшийся от прошлого поля: Mango календарь
@@ -726,64 +866,193 @@ def fill_date(pg, cfg, key, label, d: date):
             pg.click(xy[0], xy[1])  # клик в само поле закрывает попап
             time.sleep(0.3)
 
-    # 0) UIA напрямую: задать в поле и перечитать оттуда же.
-    if try_set_date_via_uia(cfg, key, d):
-        print(f"    дата «{label}»: {expected_text} "
-              f"(задана и проверена через UIA)")
-        return
+    def apply(setter):
+        pg.press("esc")  # закрыть любой висячий календарь прошлого поля
+        time.sleep(0.15)
+        setter()
 
-    # 1) Основной путь: месяц/год по секциям, день — клик по календарю.
-    if (_has_two_edges(cfg, key) and cfg.get(key + "_cal")
-            and cfg.get("calendar")):
-        set_via_calendar()
-        result, actual = verify_known()
-        if result is True:
-            print(f"    дата «{label}»: {expected_text} (поле перечиталось верно)")
-            return
-        if result is None:
-            print(f"    дата «{label}»: {expected_text} (месяц/год — секции, "
-                  f"день — календарь; поле не перечиталось, период проверит файл)")
-            return
-        print(f"    дата «{label}»: ожидалось {expected_text}, в поле "
-              f"{fmt(actual)} — повторяю ввод по всем трём секциям")
-        type_by_sections()
-        result, actual = verify_known()
-        if result is True:
-            print(f"    дата «{label}»: {expected_text} (со второй попытки, по секциям)")
-            return
-        if result is None:
-            print(f"    дата «{label}»: {expected_text} (повтор по секциям; "
-                  f"поле больше не перечиталось, период проверит файл)")
-            return
-        fail_wrong(actual)
-
-    # 2) Двухточечная калибровка без календаря: все секции цифрами.
+    # Цепочка способов: (имя, функция, самопроверяющийся ли UIA-путь)
+    setters = [
+        ("UIA-поле", lambda: try_set_date_via_uia(cfg, key, d), True),
+        ("UIA-секции", lambda: try_set_date_via_uia_sections(cfg, key, d), True),
+    ]
     if _has_two_edges(cfg, key):
-        type_by_sections()
-        result, actual = verify_known()
-        if result is False:
-            type_by_sections()
-            result, actual = verify_known()
-        if result is False:
-            fail_wrong(actual)
-        if result is None:
-            print(f"    дата «{label}»: поле не перечиталось (пусто), "
-                  f"продолжаю — период проверю по файлу после экспорта")
-        return
+        setters.append(("секции", type_by_sections, False))
+        setters.append(("клавиатура", type_by_keyboard, False))
+        if cfg.get(key + "_cal") and cfg.get("calendar"):
+            setters.append(("календарь", set_via_calendar, False))
+    else:
+        setters.append(("ввод целиком", lambda: type_all_at_once("digits"), False))
+        setters.append(("вставка целиком", lambda: type_all_at_once("paste"), False))
 
-    # 3) Fallback для старой одноточечной калибровки.
-    unverified = 0
-    for mode in ("digits", "paste"):
-        type_all_at_once(mode)
-        result, _actual = verify_known()
+    last_actual = None
+    for name, setter, self_verifying in setters:
+        if self_verifying:
+            if setter():
+                print(f"    дата «{label}»: {expected_text} "
+                      f"(способ «{name}»: задана и проверена)")
+                return
+            continue
+        apply(setter)
+        result, actual = verify_known()
         if result is True:
+            print(f"    дата «{label}»: {expected_text} "
+                  f"(способ «{name}»: поле перечиталось верно)")
             return
-        if result is None:
-            unverified += 1
-            if unverified >= 2:
-                break
-    print(f"    дата «{label}»: ввод выполнен, период проверю по файлу "
-          f"после экспорта")
+        if result is False:
+            last_actual = actual
+            print(f"    дата «{label}»: способ «{name}» дал {fmt(actual)} "
+                  f"вместо {expected_text} — следующий способ")
+            continue
+        # Поле не читается: стабильность повторного ввода по снимку поля.
+        crop_a = _field_crop(pg, cfg, key)
+        if crop_a is None:
+            print(f"    дата «{label}»: {expected_text} (способ «{name}»; "
+                  f"поле не перечиталось — период проверит файл)")
+            return
+        apply(setter)
+        result2, actual2 = verify_known()
+        if result2 is True:
+            print(f"    дата «{label}»: {expected_text} "
+                  f"(способ «{name}»: поле перечиталось верно)")
+            return
+        if result2 is False:
+            last_actual = actual2
+            print(f"    дата «{label}»: способ «{name}» дал {fmt(actual2)} "
+                  f"вместо {expected_text} — следующий способ")
+            continue
+        crop_b = _field_crop(pg, cfg, key)
+        diff = _crop_diff_mean(crop_a, crop_b)
+        if diff is not None and diff < 3.0:
+            print(f"    дата «{label}»: {expected_text} (способ «{name}»; "
+                  f"поле не читается, но повторный ввод дал тот же снимок)")
+            return
+        print(f"    дата «{label}»: способ «{name}» нестабилен "
+              f"(повторный ввод изменил поле) — следующий способ")
+    if last_actual is not None:
+        fail_wrong(last_actual)
+    raise RuntimeError(
+        f"Дату «{label}» ({expected_text}) не удалось ни задать, ни проверить: "
+        "поле не читается ни через UIA, ни через буфер, а повторный ввод "
+        "даёт разный результат. «Сформировать» не нажимаю. Запустите "
+        "самопроверку: python mango_auto_export.py --probe-date — и пришлите "
+        "её лог. Готовые кусочки при повторном запуске пропустятся сами.")
+
+
+def probe_date(cfg):
+    """
+    Самопроверка полей дат на конкретной машине (режим --probe-date).
+    Ничего не выгружает и «Сформировать» не нажимает: показывает точки
+    калибровки, дамп UIA-элементов у полей и пробует каждый способ
+    ввода с перечиткой результата. Снимки полей — в debug\probe_*.png.
+    Лог этой проверки — главный материал для точной настройки.
+    """
+    pg = gui()
+    if resolve_point(cfg, "date_from") is None \
+            or resolve_point(cfg, "date_to") is None:
+        print("Сначала калибровка полей дат (calibrate.bat), потом --probe-date.")
+        return 2
+    print("САМОПРОВЕРКА ПОЛЕЙ ДАТ. Mango открыт на «Истории вызовов», "
+          "окно развёрнуто. Не трогайте мышь и клавиатуру ~минуту.")
+    print("Скрипт будет ставить 03.07.2026 в «с» и 04.07.2026 в «по» "
+          "разными способами и перечитывать поле после каждого.")
+    time.sleep(2)
+    minimized = minimize_console()
+    debug_dir = SCRIPT_DIR / "debug"
+    debug_dir.mkdir(exist_ok=True)
+
+    def save_crop(key, tag):
+        img = _field_crop(pg, cfg, key)
+        if img is not None:
+            try:
+                img.save(debug_dir / f"probe_{key}_{tag}.png")
+            except Exception:
+                pass
+
+    def reads(key, xy, tag):
+        clip = None
+        if hasattr(ctypes, "windll"):
+            clip = _parse_field_date(_read_field_text(pg, xy[0], xy[1]))
+        print(f"    [{tag}] UIA-поле: {read_date_via_uia(cfg, key)} | "
+              f"UIA-секции: {read_date_via_uia_sections(cfg, key)} | "
+              f"буфер: {clip}")
+
+    try:
+        win = _uia_mango_main_window()
+        print(f"\nUIA главное окно Mango: "
+              f"{win.window_text() if win else None}")
+        for key, label, target in (("date_from", "с", date(2026, 7, 3)),
+                                   ("date_to", "по", date(2026, 7, 4))):
+            xy = resolve_point(cfg, key)
+            print(f"\n=== поле «{label}» -> цель {target:%d.%m.%Y} ===")
+            print(f"    точка поля: {xy}, секции .10/.35/.65: "
+                  f"{section_point(cfg, key, 0.10)} "
+                  f"{section_point(cfg, key, 0.35)} "
+                  f"{section_point(cfg, key, 0.65)}")
+            if win is not None:
+                lx, _ = section_point(cfg, key, 0.0)
+                rx, _ = section_point(cfg, key, 1.0)
+                x1, x2 = min(lx, rx) - 10, max(lx, rx) + 60
+                y1, y2 = xy[1] - 25, xy[1] + 25
+                shown = 0
+                try:
+                    for el in win.descendants():
+                        try:
+                            rect = el.rectangle()
+                            cx = (rect.left + rect.right) // 2
+                            cy = (rect.top + rect.bottom) // 2
+                            if not (x1 <= cx <= x2 and y1 <= cy <= y2):
+                                continue
+                            txt = (el.window_text() or "").strip()
+                            if txt or shown < 3:
+                                print(f"    UIA у поля: "
+                                      f"{el.element_info.control_type} "
+                                      f"имя={el.element_info.name!r} "
+                                      f"текст={txt!r} rect={rect}")
+                                shown += 1
+                                if shown >= 40:
+                                    break
+                        except Exception:
+                            continue
+                except Exception as exc:
+                    print(f"    UIA дамп не удался: {exc}")
+            reads(key, xy, "до")
+            save_crop(key, "before")
+            print(f"    UIA-поле целиком: {try_set_date_via_uia(cfg, key, target)}")
+            reads(key, xy, "после UIA-поля")
+            print(f"    UIA-секции: {try_set_date_via_uia_sections(cfg, key, target)}")
+            reads(key, xy, "после UIA-секций")
+            pg.press("esc")
+            sx, sy = section_point(cfg, key, 0.10)
+            pg.click(sx, sy)
+            time.sleep(0.3)
+            pg.write(target.strftime("%d%m%Y"), interval=0.09)
+            time.sleep(0.2)
+            pg.press("tab")
+            time.sleep(0.4)
+            reads(key, xy, "после клавиатуры ДДММГГГГ")
+            save_crop(key, "keyboard")
+            pg.press("esc")
+            for frac, digits in ((0.10, target.strftime("%d")),
+                                 (0.35, target.strftime("%m")),
+                                 (0.65, target.strftime("%Y"))):
+                sx, sy = section_point(cfg, key, frac)
+                pg.click(sx, sy)
+                time.sleep(0.25)
+                pg.write(digits, interval=0.05)
+                time.sleep(0.1)
+            pg.press("tab")
+            time.sleep(0.4)
+            reads(key, xy, "после секций")
+            save_crop(key, "sections")
+            print(f"=== поле «{label}» проверено. Снимки: {debug_dir} "
+                  f"(probe_{key}_*.png) ===")
+    finally:
+        if minimized:
+            restore_console()
+    print("\nИтог: каким способом в строках выше прочиталась целевая дата — "
+          "тот на вашей машине и работает. Пришлите этот лог целиком.")
+    return 0
 
 
 def save_dates_debug_screenshot(pg, cfg, d1: date, d2: date):
@@ -1265,6 +1534,10 @@ def main(argv=None):
                         help="секунд ждать таблицу после «Сформировать»")
     parser.add_argument("--force", action="store_true",
                         help="перевыгружать даже уже скачанные кусочки")
+    parser.add_argument("--probe-date", action="store_true",
+                        help="самопроверка полей дат: каким способом дата "
+                             "ставится и читается на этой машине (ничего не "
+                             "выгружает)")
     args = parser.parse_args(argv)
 
     # pyautogui нужен только для реальной работы с GUI.
@@ -1272,6 +1545,9 @@ def main(argv=None):
 
     if args.calibrate:
         return calibrate(cfg)
+
+    if args.probe_date:
+        return probe_date(cfg)
 
     raw_dir = resolve_dir(args.folder or cfg["folder"])
     out_dir = resolve_dir(args.out or cfg["out"])
