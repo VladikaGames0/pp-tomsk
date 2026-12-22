@@ -39,7 +39,7 @@ import ctypes
 import json
 import sys
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -317,16 +317,30 @@ def _digits_only(text) -> str:
     return "".join(ch for ch in str(text or "") if ch.isdigit())
 
 
+def _read_field_text(pg, x, y):
+    """Best-effort перечитать поле даты через Ctrl+A/Ctrl+C (может не сработать)."""
+    pg.click(x, y)
+    time.sleep(0.3)
+    pg.hotkey("ctrl", "a")
+    pg.hotkey("ctrl", "c")
+    time.sleep(0.1)
+    return get_clipboard_text()
+
+
 def fill_date(pg, cfg, key, label, d: date):
     """
-    Ввести дату в поле Mango И убедиться, что она там появилась.
+    Ввести дату в поле Mango как можно надёжнее.
 
-    Зачем проверка: клик по краю поля открывает календарь (значок справа),
-    цифры при этом уходят в никуда, а дата остаётся старой — и скрипт
-    молча выгружает НЕ ТОТ период. Поэтому после ввода перечитываем поле
-    через Ctrl+A/Ctrl+C и сравниваем цифры с ожидаемыми. Не совпало —
-    повторяем: сначала обычным вводом, затем вставкой текста, затем со
-    сдвигом клика влево (ближе к середине поля, дальше от календаря).
+    Mango (Qt/QML) бывает разным: где-то поле — QDateEdit (секции ДД/ММ/ГГГГ,
+    ввод стрелками), где-то — текстовое с маской. Перечитать значение через
+    буфер обмена удаётся не всегда (Ctrl+C в таких полях часто игнорируется),
+    поэтому:
+      1) пробуем три способа ввода по очереди (выделить всё+цифры /
+         посекционно со стрелками / вставка текста);
+      2) если поле перечиталось и цифры совпали — отлично, выходим;
+      3) если поле перечитать не удалось («пусто») — НЕ падаем: ввод в такой
+         ситуации обычно всё равно работает, а правильность периода потом
+         проверит validate_chunk_file() уже по скачанному файлу.
     """
     xy = resolve_point(cfg, key)
     if xy is None:
@@ -335,41 +349,98 @@ def fill_date(pg, cfg, key, label, d: date):
             f"Запустите сначала: python mango_auto_export.py --calibrate")
     expected_digits = d.strftime("%d%m%Y")
     expected_text = d.strftime("%d.%m.%Y")
-    # Проверку через буфер обмена умеем только на Windows.
-    can_verify = hasattr(ctypes, "windll")
+    can_verify = hasattr(ctypes, "windll")   # проверка по буферу — только Windows
+    unverified = 0
+    last_actual = None
 
     for attempt, offset_x in enumerate((0, -35, -70)):
         x, y = xy[0] + offset_x, xy[1]
         pg.click(x, y)
-        time.sleep(0.4)
-        pg.hotkey("ctrl", "a")
-        time.sleep(0.1)
-        if cfg.get("date_input_mode") == "text" or attempt == 1:
+        time.sleep(0.3)
+        if attempt == 1:
+            # Посекционно: в начало, день, стрелка, месяц, стрелка, год.
+            pg.press("home")
+            pg.write(d.strftime("%d"), interval=0.04)
+            pg.press("right")
+            pg.write(d.strftime("%m"), interval=0.04)
+            pg.press("right")
+            pg.write(d.strftime("%Y"), interval=0.04)
+        elif attempt == 2:
+            # Вставка готового текста «02.07.2026».
+            pg.hotkey("ctrl", "a")
             paste_text(pg, expected_text)
-        else:  # digits: 05072026 — QDateEdit заполняет секции сам
-            pg.write(expected_digits, interval=0.04)
+        else:
+            # Выделить всё и напечатать цифры подряд: 02072026.
+            pg.press("home")
+            pg.hotkey("ctrl", "a")
+            pg.write(expected_digits, interval=0.03)
         pg.press("tab")
-        time.sleep(0.25)
+        time.sleep(0.2)
         if not can_verify:
             return
-        # Перечитать поле: клик обратно, выделить всё, скопировать.
-        pg.click(x, y)
-        time.sleep(0.3)
-        pg.hotkey("ctrl", "a")
-        pg.hotkey("ctrl", "c")
-        time.sleep(0.1)
-        actual = get_clipboard_text()
+        actual = _read_field_text(pg, x, y)
+        last_actual = actual
         if _digits_only(actual) == expected_digits:
             if attempt:
-                print(f"    дата «{label}»: {expected_text} (со 2-й попытки)")
+                print(f"    дата «{label}»: {expected_text} (со {attempt + 1}-й попытки)")
             return
-        # Не совпало (или буфер пуст — клик, похоже, в календаре): следующая попытка.
-    raise RuntimeError(
-        f"Не удалось ввести дату «{label}» = {expected_text}: "
-        f"поле отвечает «{actual or 'пусто'}». Скорее всего, точка клика "
-        f"попадает в значок календаря справа от поля или мимо поля. "
-        f"Перекалибруйте: python mango_auto_export.py --calibrate — и "
-        f"наводите мышь на СЕРЕДИНУ поля с датой, не на значок календаря.")
+        if not _digits_only(actual):
+            # Поле через буфер не читается — ввод, скорее всего, был успешным,
+            # Ctrl+C в этом поле просто не работает. После двух таких попыток
+            # принимаем ввод и полагаемся на проверку файла после экспорта.
+            unverified += 1
+            if unverified >= 2:
+                print(f"    дата «{label}»: поле не перечиталось (пусто), "
+                      f"продолжаю — период проверю по файлу после экспорта")
+                return
+        # Иначе: поле перечиталось, но значение другое — следующая попытка
+        # (клик, вероятно, был по значку календаря или мимо поля).
+    print(f"    дата «{label}»: перечитать не удалось (вижу «{last_actual}»), "
+          f"продолжаю — период проверю по файлу после экспорта")
+
+
+def validate_chunk_file(path, d1: date, d2: date):
+    """
+    Главная проверка периода — по уже скачанному файлу.
+
+    Все даты строк («Поступил в компанию») обязаны лежать внутри кусочка
+    [d1..d2]. Не попали (даты в Mango выставились не те) — файл переименовать
+    в *.bad-period, чтобы повторный запуск не пропустил его как «готовый»,
+    и остановиться с понятным сообщением.
+    Возвращает (число строк, min_dt, max_dt).
+    """
+    sys.path.insert(0, str(SCRIPT_DIR))
+    import merge_csv
+    path = Path(path)
+    header, rows, _info = merge_csv.read_csv_file(path)
+    if header is None:
+        return 0, None, None
+    col = merge_csv.find_date_column(header)
+    dates = []
+    for r in rows:
+        if col < len(r):
+            dt = merge_csv.parse_dt(r[col])
+            if dt is not None:
+                dates.append(dt)
+    if not dates:
+        return len(rows), None, None
+    lo, hi = min(dates), max(dates)
+    exp_lo = datetime(d1.year, d1.month, d1.day)
+    exp_hi = datetime(d2.year, d2.month, d2.day, 23, 59, 59)
+    if lo < exp_lo or hi > exp_hi:
+        bad_name = path.name + ".bad-period"
+        try:
+            path.rename(path.with_name(bad_name))
+        except OSError:
+            bad_name = "(переименовать не удалось)"
+        raise RuntimeError(
+            f"Файл кусочка {d1:%d.%m.%Y}—{d2:%d.%m.%Y} содержит даты ВНЕ периода: "
+            f"{lo:%d.%m.%Y %H:%M} .. {hi:%d.%m.%Y %H:%M}. Похоже, даты «с/по» "
+            f"в Mango выставились неверно (клик мимо поля с датой или по значку "
+            f"календаря). Файл переименован в {bad_name} и в склейку не попадёт. "
+            f"Перекалибруйте поля дат: calibrate.bat, наведение на СЕРЕДИНУ поля "
+            f"(не на значок календаря справа), затем запустите снова.")
+    return len(rows), lo, hi
 
 
 def wait_file_stable(path: Path, timeout_sec: int, pg) -> bool:
@@ -483,7 +554,10 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                     f"сохранения в Mango и увеличьте паузы в config.json "
                     f"(save_dialog_wait_sec / form_wait_sec), затем повторите "
                     f"запуск — готовые кусочки пропустятся сами.")
-            print(f"    готово: {target.stat().st_size} байт")
+            rows_count, lo, hi = validate_chunk_file(target, d1, d2)
+            rng = (f", даты в файле {lo:%d.%m.%Y %H:%M}..{hi:%d.%m.%Y %H:%M}"
+                   if lo else "")
+            print(f"    готово: {target.stat().st_size} байт, строк: {rows_count}{rng}")
             done += 1
             time.sleep(cfg["between_chunks_sec"])
     finally:
@@ -562,6 +636,9 @@ def main(argv=None):
         print("\nОстановлено пользователем. Повторный запуск продолжит "
               "с места: готовые кусочки будут пропущены.")
         return 130
+    except RuntimeError as exc:
+        print(f"\nОШИБКА: {exc}")
+        return 1
 
 
 if __name__ == "__main__":

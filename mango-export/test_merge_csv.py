@@ -136,6 +136,22 @@ class ChunkRangesTest(unittest.TestCase):
                 auto.ctypes.windll = orig_windll
         self.assertEqual(pg.field_value, "02.07.2026")
 
+    def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = Path(tmp) / "good.csv"
+            write_chunk(good, [row("01.07.2026 10:00"), row("02.07.2026 11:00")])
+            n, lo, hi = auto.validate_chunk_file(good, date(2026, 7, 1),
+                                                 date(2026, 7, 2))
+            self.assertEqual((n, lo.day, hi.day), (2, 1, 2))
+
+            bad = Path(tmp) / "bad.csv"   # дата «по» не ввелась: в файле весь месяц
+            write_chunk(bad, [row("01.07.2026 10:00"), row("31.07.2026 10:00")])
+            with self.assertRaises(RuntimeError):
+                auto.validate_chunk_file(bad, date(2026, 7, 1), date(2026, 7, 2))
+            # битый файл переименован, чтобы resume не принял его за готовый
+            self.assertFalse(bad.exists())
+            self.assertTrue(Path(str(bad) + ".bad-period").exists())
+
     def test_run_export_without_calibration_returns_2(self):
         # Без точек в конфиге — понятный код 2, а не трейсбек и не pyautogui.
         import tempfile
