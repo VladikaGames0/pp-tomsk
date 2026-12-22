@@ -376,6 +376,20 @@ class ChunkRangesTest(unittest.TestCase):
             self.assertTrue(ours.exists())  # наш файл в raw/ не тронут
             self.assertFalse(fresh.exists())
 
+    def test_foreground_is_save_dialog(self):
+        orig = auto._foreground_title_class
+        try:
+            auto._foreground_title_class = lambda: ("Сохранение", "#32770")
+            self.assertTrue(auto._foreground_is_save_dialog())
+            auto._foreground_title_class = lambda: ("Экспорт", "Qt5QWindowIcon")
+            self.assertFalse(auto._foreground_is_save_dialog())
+            auto._foreground_title_class = lambda: ("Ошибка", "#32770")
+            self.assertTrue(auto._foreground_is_save_dialog())
+            auto._foreground_title_class = lambda: ("", "")
+            self.assertFalse(auto._foreground_is_save_dialog())
+        finally:
+            auto._foreground_title_class = orig
+
     def test_foreground_helpers_safe_without_win32(self):
         title, cls = auto._foreground_title_class()
         self.assertIsInstance(title, str)

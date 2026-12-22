@@ -1512,7 +1512,18 @@ def try_click_start_export_pywinauto() -> bool:
     windows = _uia_windows()
     if not windows:
         return False
-    for win in windows:
+    try:
+        fg_hwnd = _foreground_hwnd()
+    except Exception:
+        fg_hwnd = None
+
+    def _fg_first(win):
+        try:
+            return 0 if fg_hwnd and win.element_info.handle == fg_hwnd else 1
+        except Exception:
+            return 1
+
+    for win in sorted(windows, key=_fg_first):
         try:
             if (win.window_text() or "").strip() != "Экспорт":
                 continue
@@ -1836,6 +1847,23 @@ def _foreground_title_class():
         return "", ""
 
 
+def _foreground_is_save_dialog() -> bool:
+    """Переднее окно — диалог сохранения (Win32: заголовок «Сохранение…»
+    или класс #32770). Только передний план важен для клавиатуры!"""
+    title, cls = _foreground_title_class()
+    return title.startswith("Сохранение") or "Сохран" in title or cls == "#32770"
+
+
+def _wait_save_dialog_closed(pg, timeout_sec: int) -> bool:
+    """Дождаться, пока диалог сохранения уйдёт с переднего плана."""
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        if not _foreground_is_save_dialog():
+            return True
+        time.sleep(0.4)
+    return not _foreground_is_save_dialog()
+
+
 def _save_dialog_likely_open() -> bool:
     """
     Диалог сохранения открыт: видит UIA, или переднее окно — диалог
@@ -1844,8 +1872,7 @@ def _save_dialog_likely_open() -> bool:
     """
     if save_dialog_present() is True:
         return True
-    title, cls = _foreground_title_class()
-    return title.startswith("Сохранение") or "Сохран" in title or cls == "#32770"
+    return _foreground_is_save_dialog()
 
 
 def _set_save_filename_every_way(pg, target: Path) -> bool:
@@ -1898,15 +1925,24 @@ def _set_save_filename_every_way(pg, target: Path) -> bool:
         print("    диалог сохранения не виден (UIA и передний план) — "
               "ввод с клавиатуры пропущен")
         return False
-    pg.hotkey("ctrl", "a")
-    paste_text(pg, path_str)
-    time.sleep(0.15)
-    pg.hotkey("ctrl", "a")
-    pg.hotkey("ctrl", "c")
-    time.sleep(0.15)
-    actual = get_clipboard_text()
-    print(f"    поле имени по буферу обмена: {actual!r}")
-    return _filename_field_ok(actual, target)
+    # Диалог на переднем плане? Печатаем только тогда (фокус в поле имени),
+    # с повторением и проверкой буфером обмена после каждой попытки.
+    for attempt in range(3):
+        fg_deadline = time.monotonic() + 3
+        while time.monotonic() < fg_deadline and \
+                not _foreground_is_save_dialog():
+            time.sleep(0.25)
+        pg.hotkey("ctrl", "a")
+        paste_text(pg, path_str)
+        time.sleep(0.2)
+        pg.hotkey("ctrl", "a")
+        pg.hotkey("ctrl", "c")
+        time.sleep(0.15)
+        actual = get_clipboard_text()
+        if _filename_field_ok(actual, target):
+            return True
+        print(f"    поле имени по буферу (попытка {attempt + 1}): {actual!r}")
+    return False
 
 
 def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
@@ -1940,14 +1976,25 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
         else:
             print("    имя файла задать не удалось — сохраняю как есть "
                   "и подхвачу файл с именем Mango сам")
+        pressed = False
         if _click_save_button_pywinauto():
-            pass
-        elif save_dialog_present() is not False or _save_dialog_likely_open():
+            pressed = True
+        elif _foreground_is_save_dialog() or save_dialog_present() is True:
             pg.press("enter")
+            pressed = True
         else:
-            print("    диалог сохранения не виден — Enter не нажимаю")
+            print("    диалог сохранения не на переднем плане — "
+                  "Enter не нажимаю")
         print("    сохраняю…")
-        return wait_file_stable(target, 20, pg)
+        if pressed:
+            if _wait_save_dialog_closed(pg, 15):
+                print("    диалог сохранения закрылся")
+            else:
+                print("    диалог всё ещё открыт — снимок, Enter ещё раз")
+                save_debug_screenshot(pg)
+                pg.press("enter")
+                _wait_save_dialog_closed(pg, 10)
+        return wait_file_stable(target, 10, pg)
 
     def _adopted() -> bool:
         if adopt_fresh_csv(target, since_ts):
@@ -2048,7 +2095,16 @@ def _close_one_window(win, pg, title: str):
                 continue
     except Exception:
         pass
-    # 4) фокус на окно + Esc
+    # 4) клик по «✕» в заголовке окна по координатам его UIA-прямоугольника
+    try:
+        rect = win.rectangle()
+        pg.click(rect.right - 14, rect.top + 14)
+        time.sleep(0.3)
+        if not _present():
+            return "клик по «✕»"
+    except Exception:
+        pass
+    # 5) фокус на окно + Esc
     try:
         win.set_focus()
     except Exception:
