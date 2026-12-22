@@ -298,8 +298,25 @@ def run_merge(raw_dir: Path, out_dir: Path, cfg: dict):
     return stats
 
 
+REQUIRED_POINTS = ("date_from", "date_to", "btn_form", "btn_export_csv",
+                   "btn_start_export")
+
+
 def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                raw_dir: Path, out_dir: Path, form_wait=None, force=False):
+    # Предпроверка до pyautogui и до отсчёта: без калибровки кликать некуда.
+    if not cfg.get("use_enter_for_start_export"):
+        needed = REQUIRED_POINTS
+    else:
+        needed = tuple(k for k in REQUIRED_POINTS if k != "btn_start_export")
+    missing = [k for k in needed if resolve_point(cfg, k) is None]
+    if missing:
+        print("Сначала нужна калибровка: не заданы позиции "
+              + ", ".join(missing) + ".\n"
+              "Откройте Mango на экране «История вызовов» и запустите:\n"
+              "    python mango_auto_export.py --calibrate\n"
+              "(или двойной клик по calibrate.bat)")
+        return 2
     pg = gui()
     chunks = chunk_ranges(start, end, chunk_days)
     raw_dir.mkdir(parents=True, exist_ok=True)

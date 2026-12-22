@@ -90,6 +90,17 @@ class ChunkRangesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             auto.chunk_ranges(date(2026, 8, 1), date(2026, 8, 2), 0)
 
+    def test_run_export_without_calibration_returns_2(self):
+        # Без точек в конфиге — понятный код 2, а не трейсбек и не pyautogui.
+        import tempfile
+        from pathlib import Path as P
+        with tempfile.TemporaryDirectory() as tmp:
+            code = auto.run_export(
+                dict(auto.DEFAULT_CONFIG),
+                date(2026, 7, 1), date(2026, 7, 2), 2,
+                P(tmp) / "raw", P(tmp) / "merged")
+        self.assertEqual(code, 2)
+
 
 class MergeCsvTest(unittest.TestCase):
     def setUp(self):
