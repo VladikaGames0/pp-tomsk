@@ -456,22 +456,36 @@ def _uia_mango_main_window():
     return best
 
 
+def _uia_elements_by_type(win, types):
+    """Потомки окна заданных UIA-типов (Spinner у Qt — поле даты целиком!)."""
+    try:
+        return list(win.descendants(control_type=types))
+    except Exception:
+        pass
+    result = []
+    try:
+        for el in win.descendants():
+            try:
+                if el.element_info.control_type in types:
+                    result.append(el)
+            except Exception:
+                continue
+    except Exception:
+        return []
+    return result
+
+
 def _uia_date_edit_at(x, y):
     """
     (element, дата) поля даты Mango, накрывающего точку (x, y).
     (None, None) — UIA поле не видит целиком (pywinauto нет / другое окно).
+    Поле даты Qt отдаёт как Spinner (текст — дата целиком), не как Edit:
+    искать только Edit — промахнуться мимо настоящих полей (это и было).
     """
     win = _uia_mango_main_window()
     if win is None:
         return None, None
-    try:
-        edits = list(win.descendants(control_type="Edit"))
-    except Exception:
-        try:
-            edits = [el for el in win.descendants()
-                     if el.element_info.control_type == "Edit"]
-        except Exception:
-            return None, None
+    edits = _uia_elements_by_type(win, ("Edit", "Spinner"))
     fallback = None  # наименьший накрывающий контрол без даты (секция-спинбокс)
     for el in edits:
         try:

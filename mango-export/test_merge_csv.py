@@ -322,6 +322,49 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertEqual(auto.probe_date({}), 2)
         self.assertEqual(auto.probe_date({"date_from": {"x": 1, "y": 2}}), 2)
 
+    def test_uia_date_field_is_spinner_not_edit(self):
+        # Реальный Mango (Qt): поле даты в UIA — Spinner с текстом даты
+        # целиком. Поиск только по Edit его не находил (все чтения — None).
+        class FakeRect:
+            left, top, right, bottom = 100, 40, 280, 72
+            def width(self):
+                return self.right - self.left
+            def height(self):
+                return self.bottom - self.top
+
+        class FakeInfo:
+            control_type = "Spinner"
+
+        class FakeSpinner:
+            element_info = FakeInfo()
+            def rectangle(self):
+                return FakeRect()
+            def window_text(self):
+                return "03.07.2026"
+
+        spinner = FakeSpinner()
+
+        class FakeWin:
+            def descendants(self, control_type=None):
+                if control_type is None:
+                    return [spinner]
+                types = (control_type if isinstance(control_type, (list, tuple))
+                         else [control_type])
+                return [spinner] if "Spinner" in types else []
+
+        orig = auto._uia_mango_main_window
+        try:
+            auto._uia_mango_main_window = lambda: FakeWin()
+            el, parsed = auto._uia_date_edit_at(150, 55)
+            self.assertIs(el, spinner)
+            self.assertEqual(parsed, date(2026, 7, 3))
+            cfg = {"date_from": {"x": 150, "y": 55}}
+            self.assertEqual(auto.read_date_via_uia(cfg, "date_from"),
+                             date(2026, 7, 3))
+            self.assertEqual(auto._uia_date_edit_at(900, 900), (None, None))
+        finally:
+            auto._uia_mango_main_window = orig
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"
