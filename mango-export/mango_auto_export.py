@@ -1847,6 +1847,56 @@ def _foreground_title_class():
         return "", ""
 
 
+def _bring_save_dialog_front(pg) -> bool:
+    """
+    Поднять диалог сохранения на передний план через Win32, даже если он
+    открылся в фоне (foreground-lock Windows / поверх другое окно,
+    например Проводник). True — теперь диалог передний.
+    """
+    try:
+        user32 = ctypes.windll.user32
+        matches = []
+        CB = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p,
+                                ctypes.c_void_p)
+
+        def cb(hwnd, _param):
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                title = (_window_title(hwnd) or "").strip()
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetClassNameW(hwnd, buf, 256)
+                if title.startswith("Сохранение") or "Сохран" in title:
+                    matches.append((0, hwnd))
+                elif buf.value == "#32770":
+                    matches.append((1, hwnd))
+            except Exception:
+                pass
+            return True
+
+        user32.EnumWindows(CB(cb), 0)
+        if not matches:
+            return False
+        matches.sort(key=lambda t: t[0])
+        hwnd = matches[0][1]
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        if _foreground_is_save_dialog():
+            return True
+        # Клик по центру окна надёжно даёт ему фокус.
+        class _RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        rect = _RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            pg.click((rect.left + rect.right) // 2,
+                     (rect.top + rect.bottom) // 2)
+        return _foreground_is_save_dialog()
+    except Exception:
+        return False
+
+
 def _foreground_is_save_dialog() -> bool:
     """Переднее окно — диалог сохранения (Win32: заголовок «Сохранение…»
     или класс #32770). Только передний план важен для клавиатуры!"""
@@ -1925,6 +1975,7 @@ def _set_save_filename_every_way(pg, target: Path) -> bool:
         print("    диалог сохранения не виден (UIA и передний план) — "
               "ввод с клавиатуры пропущен")
         return False
+    _bring_save_dialog_front(pg)
     # Диалог на переднем плане? Печатаем только тогда (фокус в поле имени),
     # с повторением и проверкой буфером обмена после каждой попытки.
     for attempt in range(3):
@@ -1967,8 +2018,13 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
     while time.monotonic() < deadline:
         if _save_dialog_likely_open() or save_dialog_present() is not False:
             break
+        _bring_save_dialog_front(pg)  # мог открыться в фоне — поднять наверх
+        if _save_dialog_likely_open():
+            break
         time.sleep(0.5)
-    print(f"    диалог сохранения виден: {_save_dialog_likely_open()}")
+    _ft, _fc = _foreground_title_class()
+    print(f"    диалог сохранения виден: {_save_dialog_likely_open()} "
+          f"(переднее окно: {_ft!r}/{_fc})")
 
     def _named_and_saved() -> bool:
         if _set_save_filename_every_way(pg, target):
@@ -1980,6 +2036,9 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
         if _click_save_button_pywinauto():
             pressed = True
         elif _foreground_is_save_dialog() or save_dialog_present() is True:
+            pg.press("enter")
+            pressed = True
+        elif _bring_save_dialog_front(pg) and _foreground_is_save_dialog():
             pg.press("enter")
             pressed = True
         else:
@@ -2262,6 +2321,15 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                 click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
                 time.sleep(cfg["export_dialog_wait_sec"])
 
+                for _open_try in range(3):
+                    if export_dialog_present() is not False:
+                        break
+                    print("    окно «Экспорт» не открылось — нажимаю "
+                          "«Экспорт в CSV» ещё раз")
+                    click_point(pg, cfg, "btn_export_csv",
+                                "кнопка «Экспорт в CSV»")
+                    time.sleep(cfg["export_dialog_wait_sec"])
+
                 # Запуск экспорта: кнопка по имени (pywinauto) / клик по точке.
                 # Успех: появился диалог сохранения, ИЛИ закрылось окно
                 # «Экспорт» (главный сигнал), ИЛИ изменился пиксель в
@@ -2278,6 +2346,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                                  (sx0 + 140, sy0 - 120), (sx0, sy0 - 240)]
                 before_px = [_pixel_at(pg, x, y) for x, y in probe_pts]
                 before_titles = _top_level_titles()
+                export_was_open = export_dialog_present() is True
 
                 def _dialog_changed():
                     if not probe_pts:
@@ -2286,10 +2355,12 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                     return _pixels_changed(before_px, after)
 
                 def _export_started():
+                    if _foreground_is_save_dialog():
+                        return True  # диалог сохранения на переднем плане
                     if save_dialog_present() is True:
                         return True
-                    if export_dialog_present() is False:
-                        return True  # окно «Экспорт» закрылось — выгрузка пошла
+                    if export_was_open and export_dialog_present() is False:
+                        return True  # окно «Экспорт» было открыто и закрылось
                     if _top_level_titles() - before_titles:
                         return True  # появилось новое окно (диалог сохранения)
                     return _dialog_changed()

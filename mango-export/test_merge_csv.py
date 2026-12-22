@@ -390,6 +390,10 @@ class ChunkRangesTest(unittest.TestCase):
         finally:
             auto._foreground_title_class = orig
 
+    def test_bring_save_dialog_front_safe(self):
+        # Без Win32/core окон — просто False, без падений.
+        self.assertFalse(auto._bring_save_dialog_front(object()))
+
     def test_foreground_helpers_safe_without_win32(self):
         title, cls = auto._foreground_title_class()
         self.assertIsInstance(title, str)
