@@ -1109,6 +1109,26 @@ def probe_date(cfg):
                             continue
                 except Exception as exc:
                     print(f"    UIA дамп не удался: {exc}")
+            el0, _parsed0 = _uia_date_edit_at(xy[0], xy[1])
+            if el0 is not None:
+                try:
+                    r0 = el0.rectangle()
+                    center0 = ((r0.left + r0.right) // 2,
+                               (r0.top + r0.bottom) // 2)
+                    for tag2, pt2 in (("секция дня", section_point(cfg, key, 0.10)),
+                                      ("центр поля (UIA)", center0)):
+                        pg.moveTo(pt2[0], pt2[1])
+                        time.sleep(0.3)
+                        pos2 = pg.position()
+                        print(f"    мышь {tag2}: заказано {pt2}, "
+                              f"факт ({pos2.x},{pos2.y})")
+                    en = getattr(el0, "is_enabled", None)
+                    hf = getattr(el0, "has_keyboard_focus", None)
+                    print(f"    элемент поля: enabled="
+                          f"{en() if en else '?'} focused="
+                          f"{hf() if hf else '?'}")
+                except Exception as exc:
+                    print(f"    тест координат не удался: {exc}")
             reads(key, xy, "до")
             save_crop(key, "before")
             print(f"    UIA-поле целиком: {try_set_date_via_uia(cfg, key, target)}")
@@ -1120,11 +1140,29 @@ def probe_date(cfg):
             pg.click(sx, sy)
             time.sleep(0.3)
             pg.write(target.strftime("%d%m%Y"), interval=0.09)
-            time.sleep(0.2)
+            time.sleep(0.3)
+            print(f"    [сразу после печати, без Tab] UIA-поле: "
+                  f"{read_date_via_uia(cfg, key)}")
             pg.press("tab")
             time.sleep(0.4)
             reads(key, xy, "после клавиатуры ДДММГГГГ")
             save_crop(key, "keyboard")
+            try:
+                pg.screenshot().save(debug_dir / f"probe_{key}_full.png")
+            except Exception:
+                pass
+            if el0 is not None:
+                try:
+                    el0.click_input()
+                except Exception:
+                    pass
+                time.sleep(0.3)
+                pg.write(target.strftime("%d%m%Y"), interval=0.09)
+                time.sleep(0.2)
+                pg.press("tab")
+                time.sleep(0.4)
+                reads(key, xy, "после UIA-клик+клавиатура")
+                save_crop(key, "uiaclick")
             pg.press("esc")
             for frac, digits in ((0.10, target.strftime("%d")),
                                  (0.35, target.strftime("%m")),
