@@ -285,11 +285,24 @@ def calibrate(cfg: dict):
     print("КАЛИБРОВКА. Откройте Mango на экране «История вызовов», "
           "окно — как обычно (лучше развёрнуто).")
     print("Для каждой позиции у вас будет 3 секунды навести мышь.")
+    # Для полей дат снимаем ДВЕ точки: левый край (первые цифры «ДД») и
+    # правый край (последние цифры года, перед значком календаря). По ним
+    # скрипт сам вычисляет центры секций дня/месяца/года и кликает каждую
+    # секцию отдельно — не зависит от того, какая секция «активна» в поле.
+    for key, label in (("date_from", "даты «С»"), ("date_to", "даты «ПО»")):
+        pos_l = countdown_capture(
+            pg, f"поле {label}: ЛЕВЫЙ край — на первые цифры дня «ДД» "
+                f"(НЕ на значок календаря!)")
+        pos_r = countdown_capture(
+            pg, f"поле {label}: ПРАВЫЙ край — на последние цифры года "
+                f"(перед значком календаря)")
+        point = make_point(pos_l, window_rect())
+        point["x_right"] = int(pos_r.x)
+        rect = window_rect()
+        if rect is not None:
+            point["rel_x_right"] = round((pos_r.x - rect.left) / rect.width(), 5)
+        cfg[key] = point
     steps = [
-        ("date_from", "поле даты «с» — наведите на ПЕРВЫЕ ЦИФРЫ дня у ЛЕВОГО "
-                      "края поля (на «ДД», НЕ на значок календаря справа!)"),
-        ("date_to", "поле даты «по» — наведите на ПЕРВЫЕ ЦИФРЫ дня у ЛЕВОГО "
-                    "края поля (на «ДД», НЕ на значок календаря справа!)"),
         ("btn_form", "оранжевая кнопка «Сформировать»"),
         ("btn_export_csv", "кнопка «Экспорт в CSV» внизу слева"),
     ]
@@ -327,21 +340,47 @@ def _read_field_text(pg, x, y):
     return get_clipboard_text()
 
 
+def section_point(cfg: dict, key: str, frac: float):
+    """
+    Точка внутри поля даты по доле frac между левым и правым краями поля
+    (точки из калибровки: x/x_right или rel_x/rel_x_right). Секции поля
+    «ДД.ММ.ГГГГ» примерно: день frac~0.10, месяц ~0.35, год ~0.65.
+    """
+    point = cfg.get(key)
+    if isinstance(point, (list, tuple)):
+        return int(point[0]), int(point[1])
+    rect = None
+    if point and "rel_x" in point and "rel_y" in point:
+        rect = window_rect()
+    if rect is not None:
+        left = rect.left + point["rel_x"] * rect.width()
+        right = rect.left + point.get("rel_x_right", point["rel_x"]) * rect.width()
+        y = rect.top + point["rel_y"] * rect.height()
+    else:
+        left = point["x"]
+        right = point.get("x_right", point["x"])
+        y = point["y"]
+    return int(left + (right - left) * frac), int(y)
+
+
+def _has_two_edges(cfg: dict, key: str) -> bool:
+    point = cfg.get(key)
+    return isinstance(point, dict) and ("x_right" in point or "rel_x_right" in point)
+
+
 def fill_date(pg, cfg, key, label, d: date):
     """
-    Ввести дату в поле Mango. Клик — туда, куда откалибровали точку поля:
-    калибровка просит навести на ПЕРВЫЕ ЦИФРЫ дня у левого края поля
-    (секция «день» в QDateEdit / начало маски в QML-поле). Оттуда ввод
-    цифр подряд сам продвигается по секциям ДД -> ММ -> ГГГГ.
+    Ввести дату в поле Mango по секциям: клик в центр секции дня -> «ДД»,
+    клик в центр секции месяца -> «ММ», клик в центр секции года -> «ГГГГ».
+    Не зависит от авто-продвижения секций, Home, стрелок и Tab-порядка —
+    именно они давали сбои («февраль» вместо июля, дата «по» = дате «с»).
 
-    Посекционный ввод стрелками НЕ используем: начальная секция зависит
-    от места клика внутри поля, и стрелки раскладывают цифры по чужим
-    секциям (на практике это давало месяц «февраль» вместо июля).
+    Если в конфиге только одна точка (старая калибровка) — fallback:
+    цифры подряд от одной точки, затем вставка текста.
 
-    Способы по очереди: цифры подряд / вставка текста / цифры медленно.
-    Перечитать поле через буфер обмена Mango часто не даёт (Ctrl+C в поле
-    игнорируется) — тогда не падаем: правильность периода после экспорта
-    проверит validate_chunk_file() по фактическим датам в файле.
+    Перечитать поле через буфер Mango часто не даёт (Ctrl+C игнорируется) —
+    тогда не падаем: правильность периода после экспорта проверит
+    validate_chunk_file() по фактическим датам в файле.
     """
     xy = resolve_point(cfg, key)
     if xy is None:
@@ -350,41 +389,64 @@ def fill_date(pg, cfg, key, label, d: date):
             f"Запустите сначала: python mango_auto_export.py --calibrate")
     expected_digits = d.strftime("%d%m%Y")
     expected_text = d.strftime("%d.%m.%Y")
-    can_verify = hasattr(ctypes, "windll")   # проверка по буферу — только Windows
-    x, y = xy
-    unverified = 0
-    last_actual = None
+    can_verify = hasattr(ctypes, "windll")
 
-    for attempt, mode in enumerate(("digits", "paste", "digits_slow")):
-        pg.click(x, y)
+    def type_by_sections():
+        for frac, digits in ((0.10, d.strftime("%d")),
+                             (0.35, d.strftime("%m")),
+                             (0.65, d.strftime("%Y"))):
+            sx, sy = section_point(cfg, key, frac)
+            pg.click(sx, sy)
+            time.sleep(0.25)
+            pg.write(digits, interval=0.05)
+            time.sleep(0.1)
+        pg.press("tab")
+        time.sleep(0.2)
+
+    def type_all_at_once(mode):
+        pg.click(xy[0], xy[1])
         time.sleep(0.3)
         pg.hotkey("ctrl", "a")
         if mode == "paste":
             paste_text(pg, expected_text)
-        elif mode == "digits_slow":
-            pg.write(expected_digits, interval=0.09)
         else:
             pg.write(expected_digits, interval=0.04)
         pg.press("tab")
         time.sleep(0.2)
+
+    def verify():
+        """True — совпало; False — перечиталось и НЕ совпало; None — пусто."""
         if not can_verify:
-            return
-        actual = _read_field_text(pg, x, y)
-        last_actual = actual
+            return None
+        actual = _read_field_text(pg, xy[0], xy[1])
         if _digits_only(actual) == expected_digits:
-            if attempt:
-                print(f"    дата «{label}»: {expected_text} (со {attempt + 1}-й попытки)")
+            return True
+        return False if _digits_only(actual) else None
+
+    if _has_two_edges(cfg, key):
+        type_by_sections()
+        result = verify()
+        if result is False:      # поле перечиталось, но значение не то — ещё раз
+            type_by_sections()
+            result = verify()
+        if result is None:
+            print(f"    дата «{label}»: поле не перечиталось (пусто), "
+                  f"продолжаю — период проверю по файлу после экспорта")
+        return
+
+    # Fallback для старой одноточечной калибровки.
+    unverified = 0
+    for mode in ("digits", "paste"):
+        type_all_at_once(mode)
+        result = verify()
+        if result is True:
             return
-        if not _digits_only(actual):
-            # Поле через буфер не читается. После второй такой попытки
-            # принимаем ввод (обычно он был успешен) — страхует проверка файла.
+        if result is None:
             unverified += 1
             if unverified >= 2:
-                print(f"    дата «{label}»: поле не перечиталось (пусто), "
-                      f"продолжаю — период проверю по файлу после экспорта")
-                return
-    print(f"    дата «{label}»: перечитать не удалось (вижу «{last_actual}»), "
-          f"продолжаю — период проверю по файлу после экспорта")
+                break
+    print(f"    дата «{label}»: ввод выполнен, период проверю по файлу "
+          f"после экспорта")
 
 
 def save_dates_debug_screenshot(pg, cfg, d1: date, d2: date):
@@ -441,20 +503,29 @@ def validate_chunk_file(path, d1: date, d2: date):
     lo, hi = min(dates), max(dates)
     exp_lo = datetime(d1.year, d1.month, d1.day)
     exp_hi = datetime(d2.year, d2.month, d2.day, 23, 59, 59)
-    if lo < exp_lo or hi > exp_hi:
+    # Покрытие: в кусочке должны быть звонки первого И последнего дня.
+    # Классический сбой «дата по = дате с» даёт файл только с первым днём —
+    # такое раньше проходило проверку «внутри периода» молча.
+    # Если звонков в какой-то день реально не было (выходной/праздник) —
+    # файл после остановки можно переименовать обратно (убрать .bad-period)
+    # и перезапустить: resume примет его как готовый кусочек.
+    no_first = lo.date() > d1
+    no_last = hi.date() < d2
+    if lo < exp_lo or hi > exp_hi or no_first or no_last:
         bad_name = path.name + ".bad-period"
         try:
             path.rename(path.with_name(bad_name))
         except OSError:
             bad_name = "(переименовать не удалось)"
         raise RuntimeError(
-            f"Файл кусочка {d1:%d.%m.%Y}—{d2:%d.%m.%Y} содержит даты ВНЕ периода: "
+            f"Файл кусочка {d1:%d.%m.%Y}—{d2:%d.%m.%Y} не соответствует периоду "
             f"{lo:%d.%m.%Y %H:%M} .. {hi:%d.%m.%Y %H:%M}. Похоже, даты «с/по» "
             f"в Mango выставились неверно (клик мимо поля с датой или по значку "
             f"календаря). Файл переименован в {bad_name} и в склейку не попадёт. "
-            f"Перекалибруйте поля дат: calibrate.bat, наведение на ПЕРВЫЕ "
-            f"ЦИФРЫ дня у левого края поля (не на середину и не на значок "
-            f"календаря), затем запустите снова. Снимок области дат — в папке debug\\.")
+            f"Перекалибруйте поля дат: calibrate.bat — для каждого поля нужны "
+            f"две точки, левый край (на «ДД») и правый край (на последние цифры "
+            f"года, перед значком календаря). Затем запустите снова. "
+            f"Снимок области дат — в папке debug\\.")
     return len(rows), lo, hi
 
 

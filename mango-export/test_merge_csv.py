@@ -90,28 +90,29 @@ class ChunkRangesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             auto.chunk_ranges(date(2026, 8, 1), date(2026, 8, 2), 0)
 
-    def test_fill_date_from_day_edge_and_unverifiable_field(self):
-        # Модель поля Mango: клик по значку календаря (x>590) открывает
-        # календарь и ввод теряется; клик по цифрам дня — ввод работает.
-        # Поле НЕ отдаёт значение через буфер (Ctrl+C игнорируется):
-        # fill_date не должен падать, а на корректной точке — вводить дату.
+    def test_fill_date_by_sections_and_unverifiable_field(self):
+        # Модель поля Mango: секции дня/месяца/года по x, справа календарь
+        # (x>=640 — попап, ввод потерян). Буфер обмена всегда пуст
+        # (Ctrl+C в поле игнорируется, как в настоящем Mango).
         class FakePG:
             def __init__(self):
-                self.field_value = "31.07.2026"
+                self.seg = {"day": "28", "month": "02", "year": "2026"}
                 self.popup_open = False
                 self.focused = False
+                self.current = None
             def click(self, x, y):
-                self.popup_open = x > 590
+                self.popup_open = x >= 640
                 self.focused = True
+                self.current = ("day" if x < 570 else
+                                "month" if x < 605 else "year")
             def hotkey(self, *keys):
-                pass  # Ctrl+A/C в этом поле игнорируются, как в настоящем Mango
+                pass
             def write(self, text, interval=0.0):
-                if self.popup_open or not self.focused:
+                if self.popup_open or not self.focused or not self.current:
                     return
                 digits = "".join(c for c in text if c.isdigit())
-                if len(digits) == 8:
-                    self.field_value = (f"{digits[0:2]}.{digits[2:4]}."
-                                        f"{digits[4:8]}")
+                if digits:
+                    self.seg[self.current] = digits
             def press(self, key):
                 if key == "tab":
                     self.focused = False
@@ -123,18 +124,19 @@ class ChunkRangesTest(unittest.TestCase):
             auto.ctypes.windll = object()        # маркер «Windows»
             auto.get_clipboard_text = lambda: ""  # буфер всегда пуст
 
-            # 1) точка у первых цифр дня — ввод срабатывает с первой попытки
+            # 1) двухточечная калибровка: секции кликаются по отдельности
             pg = FakePG()
-            cfg["date_to"] = {"x": 550, "y": 100}
+            cfg["date_to"] = {"x": 550, "x_right": 650, "y": 100}
             auto.fill_date(pg, cfg, "date_to", "по", date(2026, 7, 2))
-            self.assertEqual(pg.field_value, "02.07.2026")
+            self.assertEqual(pg.seg, {"day": "02", "month": "07",
+                                      "year": "2026"})
 
-            # 2) точка на календаре — ввод потерян, но fill_date НЕ падает:
+            # 2) точки ушли в календарь — ввод потерян, но fill_date НЕ падает:
             #    правильность потом проверит validate_chunk_file по файлу
             pg2 = FakePG()
-            cfg["date_to"] = {"x": 610, "y": 100}
+            cfg["date_to"] = {"x": 650, "x_right": 720, "y": 100}
             auto.fill_date(pg2, cfg, "date_to", "по", date(2026, 7, 2))
-            self.assertEqual(pg2.field_value, "31.07.2026")
+            self.assertEqual(pg2.seg["day"], "28")
         finally:
             auto.get_clipboard_text = orig_get
             if orig_windll is None:
@@ -157,6 +159,14 @@ class ChunkRangesTest(unittest.TestCase):
             # битый файл переименован, чтобы resume не принял его за готовый
             self.assertFalse(bad.exists())
             self.assertTrue(Path(str(bad) + ".bad-period").exists())
+
+            # сбой «дата по = дате с»: в файле только первый день кусочка
+            single = Path(tmp) / "single.csv"
+            write_chunk(single, [row("01.07.2026 10:00")])
+            with self.assertRaises(RuntimeError):
+                auto.validate_chunk_file(single, date(2026, 7, 1),
+                                         date(2026, 7, 2))
+            self.assertTrue(Path(str(single) + ".bad-period").exists())
 
     def test_run_export_without_calibration_returns_2(self):
         # Без точек в конфиге — понятный код 2, а не трейсбек и не pyautogui.
