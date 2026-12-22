@@ -40,6 +40,7 @@ import json
 import re
 import sys
 import time
+import traceback
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -947,11 +948,11 @@ def probe_date(cfg):
     ввода с перечиткой результата. Снимки полей — в debug\probe_*.png.
     Лог этой проверки — главный материал для точной настройки.
     """
-    pg = gui()
     if resolve_point(cfg, "date_from") is None \
             or resolve_point(cfg, "date_to") is None:
         print("Сначала калибровка полей дат (calibrate.bat), потом --probe-date.")
         return 2
+    pg = gui()
     print("САМОПРОВЕРКА ПОЛЕЙ ДАТ. Mango открыт на «Истории вызовов», "
           "окно развёрнуто. Не трогайте мышь и клавиатуру ~минуту.")
     print("Скрипт будет ставить 03.07.2026 в «с» и 04.07.2026 в «по» "
@@ -1547,7 +1548,12 @@ def main(argv=None):
         return calibrate(cfg)
 
     if args.probe_date:
-        return probe_date(cfg)
+        try:
+            return probe_date(cfg)
+        except Exception:
+            traceback.print_exc()
+            print("Проверка упала с ошибкой выше — пришлите этот текст сюда.")
+            return 1
 
     raw_dir = resolve_dir(args.folder or cfg["folder"])
     out_dir = resolve_dir(args.out or cfg["out"])

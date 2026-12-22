@@ -317,6 +317,11 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertFalse(auto.try_set_date_via_uia_sections(
             cfg, "date_to", date(2026, 7, 4)))
 
+    def test_probe_date_without_calibration_points(self):
+        # Без точек полей: быстрый отказ кодом 2, без импорта pyautogui и кликов.
+        self.assertEqual(auto.probe_date({}), 2)
+        self.assertEqual(auto.probe_date({"date_from": {"x": 1, "y": 2}}), 2)
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"
