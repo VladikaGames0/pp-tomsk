@@ -51,6 +51,9 @@ DEFAULT_CONFIG = {
     # чтобы клики не сбивались при сдвиге окна.
     "date_from": None,
     "date_to": None,
+    "date_from_cal": None,   # значок календаря поля «с»
+    "date_to_cal": None,     # значок календаря поля «по»
+    "calendar": None,        # {"cell1": {...}, "dx": px, "dy": px, "cal_w": px}
     "btn_form": None,
     "btn_export_csv": None,
     "btn_start_export": None,
@@ -138,8 +141,20 @@ def gui():
     return _gui
 
 
+_RECT_CACHE = {"at": 0.0, "rect": None}
+
+
 def window_rect():
     """Прямоугольник главного окна Mango (если доступен через pywinauto)."""
+    now = time.monotonic()
+    if now - _RECT_CACHE["at"] < 5:
+        return _RECT_CACHE["rect"]
+    rect = _window_rect_uncached()
+    _RECT_CACHE.update(at=now, rect=rect)
+    return rect
+
+
+def _window_rect_uncached():
     try:
         from pywinauto import Desktop
         win = Desktop(backend="uia").window(title_re=".*MANGO OFFICE.*")
@@ -153,7 +168,10 @@ def window_rect():
 
 def resolve_point(cfg: dict, key: str):
     """Точка из конфига -> абсолютные (x, y) с учётом текущего окна Mango."""
-    point = cfg.get(key)
+    return _resolve_point_value(cfg.get(key))
+
+
+def _resolve_point_value(point):
     if not point:
         return None
     if isinstance(point, (list, tuple)):
@@ -302,6 +320,10 @@ def calibrate(cfg: dict):
         if rect is not None:
             point["rel_x_right"] = round((pos_r.x - rect.left) / rect.width(), 5)
         cfg[key] = point
+    for key, label in (("date_from_cal", "даты «С»"), ("date_to_cal", "даты «ПО»")):
+        pos = countdown_capture(
+            pg, f"значок КАЛЕНДАРЯ поля {label} (справа от поля даты)")
+        cfg[key] = make_point(pos, window_rect())
     steps = [
         ("btn_form", "оранжевая кнопка «Сформировать»"),
         ("btn_export_csv", "кнопка «Экспорт в CSV» внизу слева"),
@@ -309,6 +331,24 @@ def calibrate(cfg: dict):
     for key, label in steps:
         pos = countdown_capture(pg, label)
         cfg[key] = make_point(pos, window_rect())
+
+    print("\n>>> Теперь вручную откройте КАЛЕНДАРЬ поля «ПО»: нажмите его "
+          "значок, стрелками < > дойдите до ИЮЛЯ 2026 года. Календарь "
+          "оставьте открытым, по числам НЕ кликайте! У вас 15 секунд.")
+    for i in range(15, 0, -1):
+        print(f"    {i}…", end="\r", flush=True)
+        time.sleep(1)
+    pos1 = countdown_capture(pg, "число «1» в календаре (июль 2026 года)")
+    pos2 = countdown_capture(pg, "число «2» в календаре (справа от «1»)")
+    pos8 = countdown_capture(pg, "число «8» в календаре (строго под «1»)")
+    rect = window_rect()
+    cfg["calendar"] = {
+        "cell1": make_point(pos1, rect),          # ячейка «1» июля 2026 (ср, ряд 0)
+        "dx": int(pos2.x - pos1.x),               # шаг колонок, px
+        "dy": int(pos8.y - pos1.y),               # шаг строк, px
+        "cal_w": int(rect.width()) if rect is not None else None,
+    }
+    pg.press("esc")  # закрыть календарь
 
     print("\n>>> Теперь вручную нажмите «Экспорт в CSV» внизу — откроется "
           "диалог экспорта. У вас 10 секунд.")
@@ -368,6 +408,55 @@ def _has_two_edges(cfg: dict, key: str) -> bool:
     return isinstance(point, dict) and ("x_right" in point or "rel_x_right" in point)
 
 
+def _calendar_origin(cfg: dict, field_key: str):
+    """
+    (x1, y1, dx, dy) сетки календаря для поля field_key.
+    Геометрия снята с календаря поля «по» (июль 2026); календарь поля «с»
+    открывается левее ровно на разницу кнопок календарей полей.
+    """
+    cal = cfg.get("calendar") or {}
+    cell1 = _resolve_point_value(cal.get("cell1"))
+    if cell1 is None:
+        return None
+    dx = float(cal.get("dx") or 40)
+    dy = float(cal.get("dy") or 40)
+    scale = 1.0
+    if cal.get("cal_w"):
+        rect = window_rect()
+        if rect is not None:
+            scale = rect.width() / float(cal["cal_w"])
+    btn_ref = resolve_point(cfg, "date_to_cal")
+    btn_field = resolve_point(cfg, field_key + "_cal")
+    shift_x = (btn_field[0] - btn_ref[0]) if (btn_ref and btn_field) else 0
+    return cell1[0] + shift_x, cell1[1], dx * scale, dy * scale
+
+
+def calendar_cell_point(cfg: dict, field_key: str, d: date):
+    """Центр ячейки числа d в календаре поля field_key (любой месяц/год)."""
+    origin = _calendar_origin(cfg, field_key)
+    if origin is None:
+        return None
+    x1, y1, dx, dy = origin
+    # Опорная точка: «1» июля 2026 — среда (weekday=2, ряд 0) в сетке с понедельника.
+    offset = date(d.year, d.month, 1).weekday() + d.day - 1
+    col, row = offset % 7, offset // 7
+    return int(round(x1 + (col - 2) * dx)), int(round(y1 + row * dy))
+
+
+def popup_looks_open(pg, cfg: dict, field_key: str) -> bool:
+    """Оранжевый заголовок календаря ещё на экране? (пиксель над сеткой)"""
+    try:
+        origin = _calendar_origin(cfg, field_key)
+        if origin is None:
+            return False
+        x1, y1, dx, dy = origin
+        hx, hy = int(x1 + 2 * dx), int(y1 - 1.0 * dy)
+        px = pg.screenshot(region=(hx, hy, 1, 1)).getpixel((0, 0))
+        return px[0] > 180 and 70 < px[1] < 190 and px[2] < 110
+    except Exception:
+        return False
+
+
 def fill_date(pg, cfg, key, label, d: date):
     """
     Ввести дату в поле Mango по секциям: клик в центр секции дня -> «ДД»,
@@ -422,6 +511,33 @@ def fill_date(pg, cfg, key, label, d: date):
         if _digits_only(actual) == expected_digits:
             return True
         return False if _digits_only(actual) else None
+
+    # Основной путь: месяц/год по секциям (календарь откроется уже на нужном
+    # месяце), затем день — кликом по числу в календаре. Именно так надёжнее:
+    # ввод дня цифрами в этом поле систематически давал чужие числа.
+    if (_has_two_edges(cfg, key) and cfg.get(key + "_cal")
+            and cfg.get("calendar")):
+        for frac, digits in ((0.35, d.strftime("%m")), (0.65, d.strftime("%Y"))):
+            sx, sy = section_point(cfg, key, frac)
+            pg.click(sx, sy)
+            time.sleep(0.25)
+            pg.write(digits, interval=0.05)
+            time.sleep(0.1)
+        pg.press("tab")
+        time.sleep(0.3)
+        bx, by = resolve_point(cfg, key + "_cal")
+        pg.click(bx, by)
+        time.sleep(0.7)
+        cell = calendar_cell_point(cfg, key, d)
+        if cell is not None:
+            pg.click(cell[0], cell[1])
+            time.sleep(0.4)
+        if popup_looks_open(pg, cfg, key):
+            pg.press("esc")
+            time.sleep(0.3)
+        print(f"    дата «{label}»: {expected_text} "
+              f"(месяц/год — секции, день — календарь)")
+        return
 
     if _has_two_edges(cfg, key):
         type_by_sections()

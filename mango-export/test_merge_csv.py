@@ -144,6 +144,21 @@ class ChunkRangesTest(unittest.TestCase):
             else:
                 auto.ctypes.windll = orig_windll
 
+    def test_calendar_cell_point_math(self):
+        # Опорная сетка: «1» июля 2026 в (500,300), шаг 40x38. 1 июля 2026 — ср.
+        cfg = {
+            "date_from_cal": {"x": 400, "y": 100},
+            "date_to_cal": {"x": 600, "y": 100},
+            "calendar": {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38},
+        }
+        cell = auto.calendar_cell_point
+        self.assertEqual(cell(cfg, "date_to", date(2026, 7, 1)), (500, 300))
+        self.assertEqual(cell(cfg, "date_to", date(2026, 7, 2)), (540, 300))
+        self.assertEqual(cell(cfg, "date_to", date(2026, 7, 31)), (580, 452))
+        self.assertEqual(cell(cfg, "date_to", date(2026, 8, 1)), (620, 300))
+        # календарь поля «с» сдвинут на разницу кнопок (400-600 = -200)
+        self.assertEqual(cell(cfg, "date_from", date(2026, 7, 2)), (340, 300))
+
     def test_validate_chunk_file_accepts_in_range_and_rejects_outside(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / "good.csv"
