@@ -1023,10 +1023,11 @@ def fill_date(pg, cfg, key, label, d: date):
 def probe_date(cfg):
     """
     Самопроверка полей дат на конкретной машине (режим --probe-date).
-    Ничего не выгружает и «Сформировать» не нажимает: показывает точки
-    калибровки, дамп UIA-элементов у полей и пробует каждый способ
-    ввода с перечиткой результата. Снимки полей — в debug\\probe_*.png.
-    Лог этой проверки — главный материал для точной настройки.
+    Ничего не выгружает и «Сформировать» не нажимает. Порядок попыток —
+    как в рабочем запуске: сначала ЧИСТЫЕ секции/клавиатура (активация
+    окна + Esc + клики), чтение между попытками — только через UIA,
+    без кликов по полю (клики чтения могли портить состояние виджета
+    и маскировать рабочие способы). Снимки — в debug\probe_*.png.
     """
     if resolve_point(cfg, "date_from") is None \
             or resolve_point(cfg, "date_to") is None:
@@ -1034,7 +1035,8 @@ def probe_date(cfg):
         return 2
     pg = gui()
     print("САМОПРОВЕРКА ПОЛЕЙ ДАТ. Mango открыт на «Истории вызовов», "
-          "окно развёрнуто. Не трогайте мышь и клавиатуру ~минуту.")
+          "окно развёрнуто и НЕ перекрыто другими окнами. "
+          "Не трогайте мышь и клавиатуру ~минуту.")
     print("Скрипт будет ставить 03.07.2026 в «с» и 04.07.2026 в «по» "
           "разными способами и перечитывать поле после каждого.")
     try:
@@ -1061,14 +1063,16 @@ def probe_date(cfg):
             except Exception:
                 pass
 
-    def reads(key, xy, tag):
-        clip = None
-        if hasattr(ctypes, "windll"):
-            clip = _parse_field_date(_read_field_text(pg, xy[0], xy[1]))
-        print(f"    [{tag}] UIA-поле: {read_date_via_uia(cfg, key)} | "
-              f"UIA-секции: {read_date_via_uia_sections(cfg, key)} | "
-              f"буфер: {clip} | "
-              f"foreground: {_window_title(_foreground_hwnd())!r}")
+    def save_window(key, tag):
+        try:
+            rect = window_rect()
+            if rect is None:
+                return
+            pg.screenshot(region=(rect.left, rect.top,
+                                  rect.width(), rect.height())).save(
+                debug_dir / f"probe_{key}_{tag}.png")
+        except Exception:
+            pass
 
     try:
         win = _uia_mango_main_window()
@@ -1115,7 +1119,8 @@ def probe_date(cfg):
                     r0 = el0.rectangle()
                     center0 = ((r0.left + r0.right) // 2,
                                (r0.top + r0.bottom) // 2)
-                    for tag2, pt2 in (("секция дня", section_point(cfg, key, 0.10)),
+                    for tag2, pt2 in (("секция дня",
+                                       section_point(cfg, key, 0.10)),
                                       ("центр поля (UIA)", center0)):
                         pg.moveTo(pt2[0], pt2[1])
                         time.sleep(0.3)
@@ -1129,60 +1134,93 @@ def probe_date(cfg):
                           f"{hf() if hf else '?'}")
                 except Exception as exc:
                     print(f"    тест координат не удался: {exc}")
-            reads(key, xy, "до")
-            save_crop(key, "before")
-            print(f"    UIA-поле целиком: {try_set_date_via_uia(cfg, key, target)}")
-            reads(key, xy, "после UIA-поля")
-            print(f"    UIA-секции: {try_set_date_via_uia_sections(cfg, key, target)}")
-            reads(key, xy, "после UIA-секций")
-            pg.press("esc")
-            sx, sy = section_point(cfg, key, 0.10)
-            pg.click(sx, sy)
-            time.sleep(0.3)
-            pg.write(target.strftime("%d%m%Y"), interval=0.09)
-            time.sleep(0.3)
-            print(f"    [сразу после печати, без Tab] UIA-поле: "
-                  f"{read_date_via_uia(cfg, key)}")
-            pg.press("tab")
-            time.sleep(0.4)
-            reads(key, xy, "после клавиатуры ДДММГГГГ")
-            save_crop(key, "keyboard")
-            try:
-                pg.screenshot().save(debug_dir / f"probe_{key}_full.png")
-            except Exception:
-                pass
-            if el0 is not None:
+
+            works = []
+
+            def uread(tag):
+                elx, val = _uia_date_edit_at(xy[0], xy[1])
+                foc = "?"
                 try:
-                    el0.click_input()
+                    foc = elx.has_keyboard_focus() if elx is not None else "?"
                 except Exception:
-                    pass
+                    foc = "?"
+                print(f"    [{tag}] UIA-поле: {val} | focused={foc} | "
+                      f"foreground: {_window_title(_foreground_hwnd())!r}")
+                return val
+
+            def attempt(tag, fn):
+                activate_mango_window(pg)
+                pg.press("esc")
+                time.sleep(0.15)
+                fn()
+                time.sleep(0.4)
+                val = uread(tag)
+                if val == target:
+                    works.append(tag)
+                return val
+
+            uread("до")
+            save_crop(key, "before")
+
+            def do_sections():
+                for frac, digits in ((0.10, target.strftime("%d")),
+                                     (0.35, target.strftime("%m")),
+                                     (0.65, target.strftime("%Y"))):
+                    sx, sy = section_point(cfg, key, frac)
+                    pg.click(sx, sy)
+                    time.sleep(0.25)
+                    pg.write(digits, interval=0.05)
+                    time.sleep(0.1)
+                pg.press("tab")
+
+            attempt("чистые секции", do_sections)
+            save_crop(key, "sections")
+            save_window(key, "window_after_sections")
+
+            def do_keyboard():
+                sx, sy = section_point(cfg, key, 0.10)
+                pg.click(sx, sy)
                 time.sleep(0.3)
                 pg.write(target.strftime("%d%m%Y"), interval=0.09)
                 time.sleep(0.2)
                 pg.press("tab")
-                time.sleep(0.4)
-                reads(key, xy, "после UIA-клик+клавиатура")
-                save_crop(key, "uiaclick")
-            pg.press("esc")
-            for frac, digits in ((0.10, target.strftime("%d")),
-                                 (0.35, target.strftime("%m")),
-                                 (0.65, target.strftime("%Y"))):
-                sx, sy = section_point(cfg, key, frac)
-                pg.click(sx, sy)
-                time.sleep(0.25)
-                pg.write(digits, interval=0.05)
-                time.sleep(0.1)
-            pg.press("tab")
-            time.sleep(0.4)
-            reads(key, xy, "после секций")
-            save_crop(key, "sections")
-            print(f"=== поле «{label}» проверено. Снимки: {debug_dir} "
-                  f"(probe_{key}_*.png) ===")
+
+            attempt("чистая клавиатура", do_keyboard)
+            save_crop(key, "keyboard")
+
+            def do_uia_click():
+                if el0 is not None:
+                    try:
+                        el0.click_input()
+                    except Exception:
+                        pass
+                time.sleep(0.3)
+                pg.write(target.strftime("%d%m%Y"), interval=0.09)
+                time.sleep(0.2)
+                pg.press("tab")
+
+            attempt("UIA-клик+клавиатура", do_uia_click)
+            save_crop(key, "uiaclick")
+
+            print(f"    UIA-поле целиком (set): "
+                  f"{try_set_date_via_uia(cfg, key, target)}")
+            if uread("после UIA-поля") == target:
+                works.append("UIA-поле целиком")
+
+            clip = None
+            if hasattr(ctypes, "windll"):
+                clip = _parse_field_date(_read_field_text(pg, xy[0], xy[1]))
+            print(f"    [буфер в конце] UIA-поле: {read_date_via_uia(cfg, key)} "
+                  f"| буфер: {clip}")
+            verdict = ("РАБОТАЮТ: " + ", ".join(works)) if works else \
+                "НИ ОДИН способ не изменил поле"
+            print(f"=== поле «{label}»: {verdict} ===")
+            print(f"    снимки: {debug_dir} (probe_{key}_*.png)")
     finally:
         if minimized:
             restore_console()
-    print("\nИтог: каким способом в строках выше прочиталась целевая дата — "
-          "тот на вашей машине и работает. Пришлите этот лог целиком.")
+    print("\nИтог: в строках выше — каким способом прочиталась целевая "
+          "дата. Пришлите этот лог целиком.")
     return 0
 
 
