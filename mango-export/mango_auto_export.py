@@ -1449,6 +1449,20 @@ def validate_chunk_file(path, d1: date, d2: date):
             dt = merge_csv.parse_dt(r[col])
             if dt is not None:
                 dates.append(dt)
+    if len(rows) >= 1000:
+        # Mango обрезает выгрузку на 1000 строк: такой кусочек НЕПОЛНЫЙ,
+        # хотя даты в нём могут быть в периоде (теряется хвост второго дня).
+        bad_name = path.name + ".bad-period"
+        try:
+            path.rename(path.with_name(bad_name))
+        except OSError:
+            bad_name = "(переименовать не удалось)"
+        raise RuntimeError(
+            f"Файл кусочка {d1:%d.%m.%Y}—{d2:%d.%m.%Y}: {len(rows)} строк — "
+            f"Mango обрезал выгрузку на лимите 1000, кусочек НЕПОЛНЫЙ. "
+            f"Файл переименован в {bad_name}. Скачайте дни этого кусочка "
+            f"по одному (отдельный период на каждый день) и положите файлы "
+            f"в raw\\ — склейка подхватит их и уберёт дубли по ID.")
     if not dates:
         return len(rows), None, None
     lo, hi = min(dates), max(dates)

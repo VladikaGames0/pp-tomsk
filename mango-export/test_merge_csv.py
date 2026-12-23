@@ -646,6 +646,26 @@ class ChunkRangesTest(unittest.TestCase):
                                          date(2026, 7, 2))
             self.assertTrue(Path(str(single) + ".bad-period").exists())
 
+    def test_validate_chunk_file_rejects_mango_1000_cap(self):
+        # Ровно 1000 строк = Mango обрезал выгрузку, кусочек неполный,
+        # хотя все даты внутри периода (хвост второго дня потерян).
+        with tempfile.TemporaryDirectory() as tmp:
+            capped = Path(tmp) / "capped.csv"
+            rows = [row("01.07.2026 10:00") if i % 2 == 0
+                    else row("02.07.2026 11:00") for i in range(1000)]
+            write_chunk(capped, rows)
+            with self.assertRaises(RuntimeError):
+                auto.validate_chunk_file(capped, date(2026, 7, 1),
+                                         date(2026, 7, 2))
+            self.assertFalse(capped.exists())
+            self.assertTrue(Path(str(capped) + ".bad-period").exists())
+            # 999 строк — под лимитом, проверка периода работает как раньше
+            ok = Path(tmp) / "ok.csv"
+            write_chunk(ok, rows[:999])
+            n, lo, hi = auto.validate_chunk_file(ok, date(2026, 7, 1),
+                                                 date(2026, 7, 2))
+            self.assertEqual(n, 999)
+
     def test_run_export_without_calibration_returns_2(self):
         # Без точек в конфиге — понятный код 2, а не трейсбек и не pyautogui.
         import tempfile
