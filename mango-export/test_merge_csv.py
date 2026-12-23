@@ -260,11 +260,11 @@ class ChunkRangesTest(unittest.TestCase):
         cfg["calendar"] = {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38}
         orig = (auto.try_set_date_via_uia, auto.read_date_via_uia,
                 auto.popup_looks_open)
-        # dblclick: 20.07 (мимо), повтор dblclick: 20.07 (мимо);
-        # календарь попытка1: 20.07 (мимо); попытка2 со сдвигом: 04.07;
-        # снаружи: 04.07
-        reads = iter([date(2026, 7, 20), date(2026, 7, 20), date(2026, 7, 20),
-                      date(2026, 7, 4), date(2026, 7, 4)])
+        # предпроверка: 20.07; dblclick x3: 20.07; календарь: пречтение
+        # месяца 20.07, попытка1 20.07 (мимо), пречтение 04.07,
+        # попытка2 со сдвигом 04.07; снаружи: 04.07
+        reads = iter([date(2026, 7, 20)] * 6
+                     + [date(2026, 7, 4)] * 3)
         try:
             auto.try_set_date_via_uia = lambda *a: False
             auto.read_date_via_uia = lambda cfg_, key_: next(reads)

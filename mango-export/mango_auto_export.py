@@ -1017,32 +1017,33 @@ def fill_date(pg, cfg, key, label, d: date):
             f"её лог. Готовые кусочки при повторном запуске пропустятся сами.")
 
     def set_via_calendar():
-        # Печать цифр этот виджет не принимает (проверено: focused=True,
-        # значение не меняется) — дата ставится ТОЛЬКО кликом по ячейке
-        # календаря. Попап может открываться не в калибровочной позиции
-        # (раньше клик по «04» давал 20.07), поэтому цикл замкнут на
-        # чтение поля: не та дата — сдвиг клика на разницу клеток и повтор;
-        # не тот месяц — клик по стрелке шапки попапа.
-        pg.press("esc")
-        time.sleep(0.2)
-        for frac, digits in ((0.35, d.strftime("%m")), (0.65, d.strftime("%Y"))):
-            sx, sy = section_point(cfg, key, frac)
-            pg.click(sx, sy)
-            time.sleep(0.25)
-            pg.write(digits, interval=0.05)
-            time.sleep(0.1)
-        pg.press("tab")
-        time.sleep(0.3)
+        # Попап открывается кликом по значку календаря. Детект «открыт ли»
+        # по пикселю на левом мониторе не работает (снимки региона чёрные),
+        # из-за чего значок кликался дважды (открыть->закрыть) и дата не
+        # выбиралась. Поэтому состояние держим сами, детерминированно:
+        # Esc (гарантированно закрыто) -> ОДИН клик по значку (открыто) ->
+        # стрелки месяцев в шапке -> клик по ячейке. Цикл замкнут на чтение
+        # поля: не та дата — сдвиг клика на разницу клеток и повтор.
         bx, by = resolve_point(cfg, key + "_cal")
+        origin = _calendar_origin(cfg, key)
+        if origin is None:
+            return
+        x1, y1, dx, dy = origin
         adj = (0, 0)
-        for _attempt in range(4):
-            if not popup_looks_open(pg, cfg, key):
-                pg.click(bx, by)
-                time.sleep(0.7)
-            if not popup_looks_open(pg, cfg, key):
-                # Первый клик закрыл попап (тоггл) — открыть снова.
-                pg.click(bx, by)
-                time.sleep(0.7)
+        for _attempt in range(3):
+            _r, shown = verify_known()  # какой месяц покажет попап
+            pg.press("esc")
+            time.sleep(0.25)
+            pg.click(bx, by)
+            time.sleep(0.8)
+            if shown is not None:
+                steps = (d.year - shown.year) * 12 + (d.month - shown.month)
+                if steps:
+                    arrow_x = int(x1 + (3.8 * dx if steps > 0 else -1.8 * dx))
+                    arrow_y = int(y1 - 1.15 * dy)
+                    for _ in range(abs(steps)):
+                        pg.click(arrow_x, arrow_y)
+                        time.sleep(0.35)
             cell = calendar_cell_point(cfg, key, d)
             if cell is None:
                 break
@@ -1054,25 +1055,10 @@ def fill_date(pg, cfg, key, label, d: date):
             shift = _cell_shift(cfg, key, d, actual)
             if shift is not None:
                 adj = (adj[0] + shift[0], adj[1] + shift[1])
-                continue
-            # Месяц не тот — стрелка шапки календаря (попап открыт на actual).
-            origin = _calendar_origin(cfg, key)
-            base = calendar_cell_point(cfg, key, date(actual.year, actual.month, 1))
-            if origin is None or base is None:
-                break
-            _x1, _y1, dx, dy = origin
-            direction = 1 if (d.year, d.month) > (actual.year, actual.month) else -1
-            ax = base[0] + (3.8 * dx if direction > 0 else -1.8 * dx)
-            ay = base[1] - 1.15 * dy
-            pg.click(int(ax), int(ay))
-            time.sleep(0.5)
-            adj = (0, 0)
-        if popup_looks_open(pg, cfg, key):
-            pg.press("esc")
-            time.sleep(0.3)
-        if popup_looks_open(pg, cfg, key):
-            pg.click(xy[0], xy[1])  # клик в само поле закрывает попап
-            time.sleep(0.3)
+            else:
+                adj = (0, 0)  # месяц не тот — следующий круг со стрелками
+        pg.press("esc")
+        time.sleep(0.25)
 
     def apply(setter):
         _ensure_mango_foreground(pg)
@@ -1095,6 +1081,10 @@ def fill_date(pg, cfg, key, label, d: date):
         setters.append(("ввод целиком", lambda: type_all_at_once("digits"), False))
         setters.append(("вставка целиком", lambda: type_all_at_once("paste"), False))
 
+    _pre_result, _pre_actual = verify_known()
+    if _pre_result is True:
+        print(f"    дата «{label}»: {expected_text} (поле уже равно нужному)")
+        return
     last_actual = None
     for name, setter, self_verifying in setters:
         if self_verifying:
@@ -1104,7 +1094,7 @@ def fill_date(pg, cfg, key, label, d: date):
                 return
             continue
         result, actual = None, None
-        for _try in range(2):
+        for _try in range(3 if name == "двойной клик+печать" else 2):
             apply(setter)
             result, actual = verify_known()
             if result is not False:
