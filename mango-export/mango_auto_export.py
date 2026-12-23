@@ -310,7 +310,11 @@ def save_debug_screenshot(pg):
         outdir = SCRIPT_DIR / "debug"
         outdir.mkdir(exist_ok=True)
         path = outdir / f"save_dialog_{time.strftime('%H%M%S')}.png"
-        pg.screenshot().save(path)
+        try:
+            from PIL import ImageGrab
+            ImageGrab.grab(all_screens=True).save(path)
+        except Exception:
+            pg.screenshot().save(path)
         print(f"    снимок экрана для проверки: {path}")
         return path
     except Exception:
@@ -481,6 +485,20 @@ def _window_title(hwnd):
         return buf.value
     except Exception:
         return ""
+
+
+def _ensure_mango_foreground(pg=None, tries: int = 3) -> bool:
+    """
+    Добиться, чтобы Mango было передним окном (повторы с паузами).
+    Без этого клавиатура уходит в другое окно (Проводник/консоль),
+    а цифры теряются — было 23.12.2026: «по» не ставилась вообще /
+    первая цифра съедалась переходом фокуса (02.09 -> 20.09).
+    """
+    for _ in range(tries):
+        if activate_mango_window(pg):
+            return True
+        time.sleep(0.3)
+    return activate_mango_window(pg)
 
 
 def activate_mango_window(pg=None) -> bool:
@@ -951,7 +969,7 @@ def fill_date(pg, cfg, key, label, d: date):
         else:
             pg.click(sx, sy)
             pg.click(sx, sy)
-        time.sleep(0.3)
+        time.sleep(0.45)
         pg.write(d.strftime("%d%m%Y"), interval=0.09)
         time.sleep(0.2)
         pg.press("tab")
@@ -1057,9 +1075,9 @@ def fill_date(pg, cfg, key, label, d: date):
             time.sleep(0.3)
 
     def apply(setter):
-        activate_mango_window(pg)
+        _ensure_mango_foreground(pg)
         pg.press("esc")  # закрыть любой висячий календарь прошлого поля
-        time.sleep(0.15)
+        time.sleep(0.35)
         setter()
 
     # Цепочка способов: (имя, функция, самопроверяющийся ли UIA-путь)
@@ -1085,8 +1103,16 @@ def fill_date(pg, cfg, key, label, d: date):
                       f"(способ «{name}»: задана и проверена)")
                 return
             continue
-        apply(setter)
-        result, actual = verify_known()
+        result, actual = None, None
+        for _try in range(2):
+            apply(setter)
+            result, actual = verify_known()
+            if result is not False:
+                break
+            if _try == 0:
+                # Гонка фокуса съела цифру и т.п. — повтор того же способа.
+                print(f"    дата «{label}»: способ «{name}» дал {fmt(actual)} "
+                      f"вместо {expected_text} — повторяю тот же способ")
         if result is True:
             print(f"    дата «{label}»: {expected_text} "
                   f"(способ «{name}»: поле перечиталось верно)")

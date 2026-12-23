@@ -151,6 +151,76 @@ class ChunkRangesTest(unittest.TestCase):
             else:
                 auto.ctypes.windll = orig_windll
 
+    def test_fill_date_retries_after_corrupted_digits(self):
+        # Реальный случай 23.12.2026: «по» перечиталась как 20.09.2026
+        # вместо 02.09.2026 (гонка фокуса на вводе). Тот же способ
+        # (двойной клик+печать) должен повториться и поставить верно;
+        # одиночный клик виджет, как настоящий, игнорирует.
+        class FakePG:
+            def __init__(self):
+                self.seg = {"day": "28", "month": "02", "year": "2026"}
+                self.focused = False
+                self.current = None
+                self._last_click = None
+                self.corrupt = True
+
+            def click(self, x, y):
+                pos = (x, y)
+                if pos == self._last_click:  # только двойной клик фокусирует
+                    self.focused = True
+                    self.current = ("day" if x < 570 else
+                                    "month" if x < 605 else "year")
+                self._last_click = pos
+
+            def hotkey(self, *keys):
+                pass
+
+            def write(self, text, interval=0.0):
+                if not self.focused or not self.current:
+                    return
+                digits = "".join(c for c in text if c.isdigit())
+                if self.corrupt and len(digits) >= 2:
+                    digits = digits[1] + digits[0] + digits[2:]
+                    self.corrupt = False
+                if len(digits) >= 8 and self.current == "day":
+                    self.seg["day"] = digits[0:2]
+                    self.seg["month"] = digits[2:4]
+                    self.seg["year"] = digits[4:8]
+                elif digits:
+                    self.seg[self.current] = digits
+
+            def press(self, key):
+                if key == "tab":
+                    self.focused = False
+
+        def fake_read(pg_, cfg_, key_):
+            s = pg_.seg
+            try:
+                return date(int(s["year"]), int(s["month"]), int(s["day"]))
+            except Exception:
+                return None
+
+        cfg = dict(auto.DEFAULT_CONFIG)
+        cfg["date_to"] = {"x": 550, "x_right": 650, "y": 100}
+        orig_get = auto.get_clipboard_text
+        orig_read = auto.read_date_field
+        orig_windll = getattr(auto.ctypes, "windll", None)
+        try:
+            auto.ctypes.windll = object()
+            auto.get_clipboard_text = lambda: ""
+            auto.read_date_field = fake_read
+            pg = FakePG()
+            auto.fill_date(pg, cfg, "date_to", "по", date(2026, 9, 2))
+            self.assertEqual(pg.seg, {"day": "02", "month": "09",
+                                      "year": "2026"})
+        finally:
+            auto.get_clipboard_text = orig_get
+            auto.read_date_field = orig_read
+            if orig_windll is None:
+                del auto.ctypes.windll
+            else:
+                auto.ctypes.windll = orig_windll
+
     def test_calendar_cell_point_math(self):
         # Опорная сетка: «1» июля 2026 в (500,300), шаг 40x38. 1 июля 2026 — ср.
         cfg = {
@@ -190,9 +260,10 @@ class ChunkRangesTest(unittest.TestCase):
         cfg["calendar"] = {"cell1": {"x": 500, "y": 300}, "dx": 40, "dy": 38}
         orig = (auto.try_set_date_via_uia, auto.read_date_via_uia,
                 auto.popup_looks_open)
-        # dblclick: 20.07 (мимо); календарь попытка1: 20.07 (мимо);
-        # попытка2 со сдвигом: 04.07; снаружи: 04.07
-        reads = iter([date(2026, 7, 20), date(2026, 7, 20),
+        # dblclick: 20.07 (мимо), повтор dblclick: 20.07 (мимо);
+        # календарь попытка1: 20.07 (мимо); попытка2 со сдвигом: 04.07;
+        # снаружи: 04.07
+        reads = iter([date(2026, 7, 20), date(2026, 7, 20), date(2026, 7, 20),
                       date(2026, 7, 4), date(2026, 7, 4)])
         try:
             auto.try_set_date_via_uia = lambda *a: False
