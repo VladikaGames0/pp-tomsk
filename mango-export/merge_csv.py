@@ -53,7 +53,8 @@ DATE_FORMATS = [
 
 # Наши же выходные файлы (История_вызовов_2026-07.csv) нельзя скармливать
 # скрипту повторно, если merged лежит в той же папке, что и сырьё.
-OUTPUT_FILE_RE = re.compile(r"_\d{4}-\d{2}(-\d{2})?\.csv$", re.IGNORECASE)
+OUTPUT_FILE_RE = re.compile(r"^История_вызовов_\d{4}-\d{2}(-\d{2})?\.csv$",
+                            re.IGNORECASE)
 UNKNOWN_FILE_SUFFIX = "без_даты"
 
 
@@ -106,6 +107,14 @@ def find_date_column(header) -> int:
             return i
     # Fallback: у Mango это 3-й столбец (A=Направление, B=Запись, C=Поступил…)
     return 2 if len(header) > 2 else 0
+
+
+def find_id_column(header) -> int | None:
+    """Индекс столбца «Уникальный идентификатор» или None."""
+    for i, name in enumerate(header):
+        if "уникальный идентификатор" in normalize_header(name):
+            return i
+    return None
 
 
 def read_csv_file(path: Path):
@@ -201,6 +210,7 @@ def merge_folder(folder, out_dir=None, encoding="cp1251", delimiter="auto",
     canonical_header = None
     canonical_index = {}      # normalize_header -> position
     date_col = 2
+    id_col = None
     groups = defaultdict(list)   # (year, month) | None -> [(dt, seq, row)]
     seen_rows = set()
     seq = 0
@@ -218,6 +228,7 @@ def merge_folder(folder, out_dir=None, encoding="cp1251", delimiter="auto",
             canonical_index = {normalize_header(h): i
                                for i, h in enumerate(header)}
             date_col = find_date_column(header)
+            id_col = find_id_column(header)
             if delimiter == "auto":
                 delimiter = info["delimiter"]
         # Сопоставление столбцов этого файла с каноническими по именам:
@@ -241,7 +252,14 @@ def merge_folder(folder, out_dir=None, encoding="cp1251", delimiter="auto",
         for raw_row in rows:
             row = _align_row(raw_row, col_map, len(canonical_header))
             if dedup:
-                key = tuple(row)
+                # Дубли между пересекающимися выгрузками надёжнее ловить по
+                # «Уникальный идентификатор»: один и тот же звонок из разных
+                # экспортов может слегка отличаться (например, комментарий
+                # правили между выгрузками), а ID у него один. Нет ID —
+                # сравниваем строку целиком.
+                id_value = (row[id_col].strip()
+                            if id_col is not None and id_col < len(row) else "")
+                key = ("id", id_value) if id_value else ("row", tuple(row))
                 if key in seen_rows:
                     stats["duplicates_skipped"] += 1
                     continue

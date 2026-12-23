@@ -805,6 +805,39 @@ class MergeCsvTest(unittest.TestCase):
                          ["2026-07-06"])
         self.assertEqual(stats["months"]["2026-08"]["rows"], 1)
 
+    def test_dedup_by_unique_id_even_if_row_differs(self):
+        header = HEADER + ["Уникальный идентификатор", "Комментарий"]
+        r1 = row("05.07.2026 08:50", "79150000001") + ["11111111111", "первый"]
+        # Тот же звонок из другой выгрузки: ID тот же, строка уже другая
+        # (комментарий правили) — дубль должен убрать дедуп по ID.
+        r2 = row("05.07.2026 08:50", "79150000001") + ["11111111111", "правили"]
+        # Другой звонок при тех же прочих полях — не дубль.
+        r3 = row("05.07.2026 08:50", "79150000001") + ["22222222222", "первый"]
+        write_chunk(self.raw / "a.csv", [r1], header=header)
+        write_chunk(self.raw / "b.csv", [r2, r3], header=header)
+
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+
+        _, rows = read_out(self.raw / "merged" / "История_вызовов_2026-07.csv")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(stats["duplicates_skipped"], 1)
+        self.assertEqual(rows[0][10], "11111111111")
+        self.assertEqual(rows[0][-1], "первый")   # осталась первая версия
+        self.assertEqual(rows[1][10], "22222222222")
+
+    def test_mango_named_chunks_are_not_treated_as_outputs(self):
+        # Чанки автоэкспорта mango_2026-07-05_2026-07-06.csv тоже заканчиваются
+        # на «_2026-07-06.csv» — их нельзя путать с нашими выходными файлами,
+        # иначе папка с чанками молча «не находится».
+        write_chunk(self.raw / "mango_2026-07-05_2026-07-06.csv",
+                    [row("05.07.2026 08:50", "79150000001")])
+        # Наш прошлый результат в той же папке — пропускаем.
+        write_chunk(self.raw / "История_вызовов_2026-07.csv",
+                    [row("05.07.2026 09:00", "79150000002")])
+        stats = merge_csv.merge_folder(self.raw, log=lambda *a: None)
+        self.assertEqual(len(stats["files"]), 1)
+        self.assertEqual(stats["months"]["2026-07"]["rows"], 1)
+
     def test_excel_style_dates_grouped(self):
         write_chunk(self.raw / "excel.csv",
                     [row("05.08.2026 8:05", "79150000009")])
