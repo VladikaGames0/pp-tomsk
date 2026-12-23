@@ -67,10 +67,12 @@ DEFAULT_CONFIG = {
     "use_enter_for_start_export": False,
     # Как вводить дату: "digits" (05072026) надёжнее для QDateEdit Mango.
     "date_input_mode": "digits",
-    "form_wait_sec": 10,        # пауза после «Сформировать» (загрузка таблицы)
-    "export_dialog_wait_sec": 3,  # пауза после «Экспорт в CSV»
-    "save_dialog_wait_sec": 4,    # пауза до ввода имени файла
-    "between_chunks_sec": 2,
+    "form_wait_sec": 10,        # макс. ожидание таблицы после «Сформировать»
+    # (выход раньше — как только таблица перестанет перерисовываться)
+    "export_dialog_wait_sec": 3,  # макс. ожидание окна «Экспорт» после клика
+    # (окно открывается мгновенно — выход по факту открытия)
+    "save_dialog_wait_sec": 4,    # совместимость: диалог ждём поллингом
+    "between_chunks_sec": 2,    # в коде урезается до 0.5 сек (чистая пауза)
     "file_wait_timeout_sec": 180,
     "chunk_days": 2,
     "folder": "raw",            # сырые кусочки по 2 дня
@@ -165,7 +167,7 @@ def gui():
                   "    pip install -r requirements.txt")
             raise SystemExit(2)
         pyautogui.FAILSAFE = True   # мышь в угол экрана = экстренный стоп
-        pyautogui.PAUSE = 0.1
+        pyautogui.PAUSE = 0.03  # было 0.1: на ~50 действий/кусочек экономия ~3 сек
         _gui = pyautogui
     return _gui
 
@@ -1541,12 +1543,12 @@ def wait_file_stable(path: Path, timeout_sec: int, pg) -> bool:
             size = path.stat().st_size
             if size > 0 and size == last_size:
                 stable_checks += 1
-                if stable_checks >= 2:
+                if stable_checks >= 3:
                     return True
             else:
                 stable_checks = 0
             last_size = size
-        time.sleep(1)
+        time.sleep(0.35)
     return path.exists() and path.stat().st_size > 0
 
 
@@ -2089,7 +2091,7 @@ def save_via_dialog(pg, target: Path, timeout_sec: int) -> bool:
         _bring_save_dialog_front(pg)  # мог открыться в фоне — поднять наверх
         if _save_dialog_likely_open():
             break
-        time.sleep(0.5)
+        time.sleep(0.3)
     _ft, _fc = _foreground_title_class()
     print(f"    диалог сохранения виден: {_save_dialog_likely_open()} "
           f"(переднее окно: {_ft!r}/{_fc})")
@@ -2243,6 +2245,72 @@ def _close_one_window(win, pg, title: str):
     return None
 
 
+def _wait_until(predicate, timeout_sec, interval=0.3) -> bool:
+    """
+    Ждать predicate() с проверками каждые interval сек, не дольше timeout_sec.
+    Сначала проверяем ДО первого сна: если условие уже выполнено (окно
+    «Экспорт» после клика открывается мгновенно), возвращаемся сразу,
+    без слепого ожидания. Лимит итераций — страховка от вечного цикла.
+    """
+    interval = interval if interval and interval > 0 else 0.3
+    deadline = time.monotonic() + max(0.0, timeout_sec)
+    max_iter = int(timeout_sec / interval) + 3
+    for _ in range(max_iter):
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(interval)
+    try:
+        return bool(predicate())
+    except Exception:
+        return False
+
+
+def _wait_table_formed(timeout_sec) -> bool:
+    """
+    После «Сформировать» — ждать, пока область таблицы перестанет
+    перерисовываться (два одинаковых снимка подряд), вместо слепой паузы
+    form_wait_sec целиком. Минимум 2 сек: Mango нужно время на запрос.
+    Нет снимка окна (UIA недоступен) — досыпаем остаток старой паузы.
+    True — таблица стабильна; False — таймаут/фолбэк (продолжаем как раньше).
+    """
+    min_sec = min(2.0, timeout_sec)
+    time.sleep(min_sec)
+    remaining = timeout_sec - min_sec
+    if remaining <= 0:
+        return False
+
+    def _table_hash():
+        img, _rect = _window_image()
+        if img is None:
+            return None
+        w, h = img.size
+        crop = img.crop((int(w * 0.05), int(h * 0.35),
+                         int(w * 0.95), int(h * 0.9)))
+        return hash(crop.tobytes())
+
+    try:
+        prev = _table_hash()
+        if prev is None:
+            raise RuntimeError("нет снимка окна Mango")
+        deadline = time.monotonic() + remaining
+        while time.monotonic() < deadline:
+            time.sleep(0.4)
+            cur = _table_hash()
+            if cur is not None and cur == prev:
+                return True
+            if cur is not None:
+                prev = cur
+        return False
+    except Exception:
+        time.sleep(remaining)
+        return False
+
+
 def _close_export_after_chunk(pg, cfg) -> bool:
     """
     Закрыть окно «Экспорт» крестиком из калибровки (если задан).
@@ -2253,7 +2321,7 @@ def _close_export_after_chunk(pg, cfg) -> bool:
         return False
     click_point(pg, cfg, "btn_close_export", "крестик окна «Экспорт»")
     print("    закрыл окно «Экспорт» после отчёта")
-    time.sleep(1)
+    _wait_until(lambda: not _export_dialog_open(), 2.0, 0.25)
     return True
 
 
@@ -2402,21 +2470,28 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                 fill_date(pg, cfg, "date_to", "по", d2)
                 save_dates_debug_screenshot(pg, cfg, d1, d2)
                 click_point(pg, cfg, "btn_form", "кнопка «Сформировать»")
-                print(f"    сформировано, жду таблицу {form_wait} сек…")
-                time.sleep(form_wait)
+                print(f"    сформировано, жду таблицу (макс. {form_wait} сек)…")
+                if _wait_table_formed(form_wait):
+                    print("    таблица готова")
+                else:
+                    print("    таблица не стабилизировалась вовремя — продолжаю")
 
                 click_point(pg, cfg, "btn_export_csv", "кнопка «Экспорт в CSV»")
-                time.sleep(cfg["export_dialog_wait_sec"])
+                # Окно «Экспорт» открывается мгновенно — ждём по факту
+                # открытия (поллинг), а не слепые export_dialog_wait_sec.
+                _export_open_now = lambda: (export_dialog_present() is not False
+                                            or _export_dialog_open())
+                _wait_until(_export_open_now, cfg["export_dialog_wait_sec"], 0.25)
 
                 for _open_try in range(3):
-                    if export_dialog_present() is not False or \
-                            _export_dialog_open():
+                    if _export_open_now():
                         break
                     print("    окно «Экспорт» не открылось — нажимаю "
                           "«Экспорт в CSV» ещё раз")
                     click_point(pg, cfg, "btn_export_csv",
                                 "кнопка «Экспорт в CSV»")
-                    time.sleep(cfg["export_dialog_wait_sec"])
+                    _wait_until(_export_open_now,
+                                cfg["export_dialog_wait_sec"], 0.25)
 
                 # Запуск экспорта: кнопка по имени (pywinauto) / клик по точке.
                 # Успех: появился диалог сохранения, ИЛИ закрылось окно
@@ -2455,8 +2530,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
 
                 if cfg.get("use_enter_for_start_export"):
                     pg.press("enter")
-                    time.sleep(2)
-                    started = _export_started()
+                    started = _wait_until(_export_started, 2.0, 0.3)
                 for attempt in range(3):
                     if started:
                         break
@@ -2465,8 +2539,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                     else:
                         click_point(pg, cfg, "btn_start_export",
                                     "кнопка «Начать экспорт»")
-                    time.sleep(2)
-                    if _export_started():
+                    if _wait_until(_export_started, 2.0, 0.3):
                         started = True
                         break
                     if export_dialog_present() is None \
@@ -2478,8 +2551,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                         break
                     # Окно «Экспорт» ещё на экране: пробел по кнопке, проверка ещё раз.
                     pg.press("space")
-                    time.sleep(2)
-                    if _export_started():
+                    if _wait_until(_export_started, 2.0, 0.3):
                         started = True
                         break
                     print(f"    диалог экспорта ещё открыт? попытка {attempt + 1}: "
@@ -2493,7 +2565,8 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                         "«Начать экспорт» при открытом диалоге экспорта "
                         "(calibrate.bat) и запустите снова — готовых кусочков нет, "
                         "работа начнётся с первого.")
-                time.sleep(cfg["save_dialog_wait_sec"] / 2)
+                # Паузы перед диалогом сохранения не делаем: save_via_dialog
+                # сам ждёт его поллингом и поднимает на передний план.
 
                 # Сохранить под нашим именем в нашу папку (см. save_via_dialog:
                 # без Alt+N, с проверкой; при ошибке диалога — снимок и повтор).
@@ -2511,7 +2584,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                 print(f"    готово: {target.stat().st_size} байт, строк: {rows_count}{rng}")
                 done += 1
                 _close_export_after_chunk(pg, cfg)
-                time.sleep(cfg["between_chunks_sec"])
+                time.sleep(min(cfg["between_chunks_sec"], 0.5))
             except RuntimeError:
                 save_debug_screenshot(pg)
                 print(f"\nОСТАНОВКА на кусочке {idx}/{len(chunks)} ({d1:%d.%m.%Y}—{d2:%d.%m.%Y}). Снимок экрана — в папке debug. Исправьте причину (текст выше) и запустите снова: готовые кусочки пропустятся сами.")

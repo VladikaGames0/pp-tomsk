@@ -884,5 +884,70 @@ class MergeCsvTest(unittest.TestCase):
         self.assertEqual(stats["total_rows"], 1)
 
 
+class WaitHelpersTest(unittest.TestCase):
+    """Поллинги вместо слепых пауз: мгновенный успех — без единого сна."""
+
+    def _patched_sleep(self):
+        sleeps = []
+        orig = auto.time.sleep
+        auto.time.sleep = lambda s: sleeps.append(s)
+        self.addCleanup(lambda: setattr(auto.time, "sleep", orig))
+        return sleeps
+
+    def test_wait_until_immediate_success_without_sleep(self):
+        sleeps = self._patched_sleep()
+        calls = []
+
+        def pred():
+            calls.append(1)
+            return True
+
+        self.assertTrue(auto._wait_until(pred, 3.0, 0.25))
+        self.assertEqual(len(calls), 1)   # как мгновенное окно «Экспорт»
+        self.assertEqual(sleeps, [])
+
+    def test_wait_until_polls_until_true(self):
+        self._patched_sleep()
+        seq = iter([False, False, True])
+        self.assertTrue(auto._wait_until(lambda: next(seq), 3.0, 0.25))
+
+    def test_wait_until_timeout_returns_false(self):
+        self._patched_sleep()
+        self.assertFalse(auto._wait_until(lambda: False, 0.9, 0.3))
+
+    def test_wait_table_formed_waits_for_stable_image(self):
+        sleeps = self._patched_sleep()
+
+        class Img:
+            size = (100, 100)
+
+            def __init__(self, data):
+                self._data = data
+
+            def crop(self, box):
+                return self
+
+            def tobytes(self):
+                return self._data
+
+        imgs = iter([(Img(b"a"), None), (Img(b"b"), None), (Img(b"b"), None)])
+        orig_img = auto._window_image
+        auto._window_image = lambda: next(imgs)
+        self.addCleanup(lambda: setattr(auto, "_window_image", orig_img))
+
+        self.assertTrue(auto._wait_table_formed(10))
+        self.assertEqual(sleeps[0], 2.0)  # минимум — время на запрос Mango
+
+    def test_wait_table_formed_fallback_without_image(self):
+        sleeps = self._patched_sleep()
+        orig_img = auto._window_image
+        auto._window_image = lambda: (None, None)
+        self.addCleanup(lambda: setattr(auto, "_window_image", orig_img))
+
+        self.assertFalse(auto._wait_table_formed(10))
+        # Нет снимка окна — старое поведение: суммарно те же 10 сек.
+        self.assertAlmostEqual(sum(sleeps), 10.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
