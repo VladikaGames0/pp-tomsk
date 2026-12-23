@@ -394,6 +394,38 @@ class ChunkRangesTest(unittest.TestCase):
         # Без Win32/core окон — просто False, без падений.
         self.assertFalse(auto._bring_save_dialog_front(object()))
 
+    def test_close_export_after_chunk(self):
+        class _PG:
+            def __init__(self):
+                self.clicks = []
+
+            def click(self, x, y):
+                self.clicks.append((x, y))
+
+        pg = _PG()
+        # Точки нет (старая калибровка) — шаг пропущен, кликов нет.
+        self.assertFalse(auto._close_export_after_chunk(pg, {}))
+        self.assertEqual(pg.clicks, [])
+        # Точка задана (абсолютная) — клик по крестику.
+        cfg = {"btn_close_export": {"x": 123, "y": 45}}
+        self.assertTrue(auto._close_export_after_chunk(pg, cfg))
+        self.assertEqual(pg.clicks, [(123, 45)])
+
+    def test_export_dialog_open_via_foreground(self):
+        orig_fg = auto._foreground_title_class
+        orig_present = auto.export_dialog_present
+        try:
+            auto._foreground_title_class = lambda: ("Экспорт", "Qt5QWindowIcon")
+            auto.export_dialog_present = lambda: False
+            self.assertTrue(auto._export_dialog_open())
+            auto._foreground_title_class = lambda: ("Контакт-центр", "Qt")
+            self.assertFalse(auto._export_dialog_open())
+            auto.export_dialog_present = lambda: True
+            self.assertTrue(auto._export_dialog_open())
+        finally:
+            auto._foreground_title_class = orig_fg
+            auto.export_dialog_present = orig_present
+
     def test_foreground_helpers_safe_without_win32(self):
         title, cls = auto._foreground_title_class()
         self.assertIsInstance(title, str)

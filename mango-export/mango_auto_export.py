@@ -61,6 +61,8 @@ DEFAULT_CONFIG = {
     "btn_form": None,
     "btn_export_csv": None,
     "btn_start_export": None,
+    "btn_close_export": None,  # крестик окна «Экспорт» (необязательно:
+    # если задан — закрывать окно после каждого кусочка)
     # Если кнопка «Начать экспорт» — кнопка по умолчанию в диалоге:
     "use_enter_for_start_export": False,
     # Как вводить дату: "digits" (05072026) надёжнее для QDateEdit Mango.
@@ -401,6 +403,9 @@ def calibrate(cfg: dict):
         time.sleep(1)
     pos = countdown_capture(pg, "кнопку «Начать экспорт» в диалоге")
     cfg["btn_start_export"] = make_point(pos, window_rect())
+    pos = countdown_capture(pg, "КРЕСТИК (✕) в заголовке этого же диалога "
+                                "«Экспорт» — самая правая кнопка окна")
+    cfg["btn_close_export"] = make_point(pos, window_rect())
     pg.press("esc")  # закрыть диалог экспорта, ничего не выгружая
 
     save_config(cfg)
@@ -1578,6 +1583,18 @@ def export_dialog_present():
     return False
 
 
+def _export_dialog_open() -> bool:
+    """
+    Окно «Экспорт» открыто: по UIA или оно сейчас переднее (UIA это окно
+    может не перечислять — в логе от 23.12.2026 именно этот случай:
+    диалог был открыт, а проверка UIA говорила «не открылось»).
+    """
+    if export_dialog_present() is True:
+        return True
+    title, _cls = _foreground_title_class()
+    return title == "Экспорт"
+
+
 def _filename_field_ok(actual, target: Path) -> bool:
     """В поле имени ровно наш путь или хотя бы наше имя файла?"""
     if not actual:
@@ -2175,6 +2192,20 @@ def _close_one_window(win, pg, title: str):
     return None
 
 
+def _close_export_after_chunk(pg, cfg) -> bool:
+    """
+    Закрыть окно «Экспорт» крестиком из калибровки (если задан).
+    Mango окно после сохранения не закрывает, и висящий диалог мешает
+    следующему кусочку. Точки нет (старая калибровка) — шаг пропускается.
+    """
+    if resolve_point(cfg, "btn_close_export") is None:
+        return False
+    click_point(pg, cfg, "btn_close_export", "крестик окна «Экспорт»")
+    print("    закрыл окно «Экспорт» после отчёта")
+    time.sleep(1)
+    return True
+
+
 def close_leftover_dialogs(pg) -> bool:
     """
     Закрыть висящие окна «Экспорт»/«Сохранение» от прошлого кусочка:
@@ -2322,7 +2353,8 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                 time.sleep(cfg["export_dialog_wait_sec"])
 
                 for _open_try in range(3):
-                    if export_dialog_present() is not False:
+                    if export_dialog_present() is not False or \
+                            _export_dialog_open():
                         break
                     print("    окно «Экспорт» не открылось — нажимаю "
                           "«Экспорт в CSV» ещё раз")
@@ -2346,7 +2378,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                                  (sx0 + 140, sy0 - 120), (sx0, sy0 - 240)]
                 before_px = [_pixel_at(pg, x, y) for x, y in probe_pts]
                 before_titles = _top_level_titles()
-                export_was_open = export_dialog_present() is True
+                export_was_open = export_dialog_present() is True or _export_dialog_open()
 
                 def _dialog_changed():
                     if not probe_pts:
@@ -2422,6 +2454,7 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
                        if lo else "")
                 print(f"    готово: {target.stat().st_size} байт, строк: {rows_count}{rng}")
                 done += 1
+                _close_export_after_chunk(pg, cfg)
                 time.sleep(cfg["between_chunks_sec"])
             except RuntimeError:
                 save_debug_screenshot(pg)

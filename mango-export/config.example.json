@@ -4,6 +4,7 @@
   "btn_form": null,
   "btn_export_csv": null,
   "btn_start_export": null,
+  "btn_close_export": null,
   "use_enter_for_start_export": false,
   "date_input_mode": "digits",
   "form_wait_sec": 10,
