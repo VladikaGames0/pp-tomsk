@@ -432,6 +432,18 @@ class ChunkRangesTest(unittest.TestCase):
         self.assertIsInstance(cls, str)
         self.assertIn(auto._save_dialog_likely_open(), (True, False))
 
+    def test_parse_only_days_and_chunks(self):
+        days = auto.parse_only_days("2026-09-28, 2026-09-02,2026-09-28")
+        self.assertEqual(days, [date(2026, 9, 2), date(2026, 9, 28)])
+        self.assertEqual(
+            auto.chunks_for_period(date(2026, 9, 1), date(2026, 10, 31), 2,
+                                   days),
+            [(date(2026, 9, 2), date(2026, 9, 2)),
+             (date(2026, 9, 28), date(2026, 9, 28))])
+        self.assertEqual(auto.parse_only_days(""), [])
+        with self.assertRaises(ValueError):
+            auto.parse_only_days("02.09.2026")
+
     def test_close_leftover_no_uia(self):
         self.assertFalse(auto.close_leftover_dialogs(object()))
 

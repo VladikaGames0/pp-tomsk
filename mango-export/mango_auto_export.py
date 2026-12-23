@@ -98,6 +98,27 @@ def chunk_ranges(start: date, end: date, days: int):
     return out
 
 
+def parse_only_days(text):
+    """«2026-09-02, 2026-09-28» -> отсортированный список дат без дублей."""
+    days = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if part:
+            days.append(date.fromisoformat(part))
+    return sorted(set(days))
+
+
+def chunks_for_period(start, end, chunk_days, only_days=None):
+    """
+    Как резать период на кусочки. only_days — качать только эти дни,
+    каждый одним кусочком (докачка вторых дней кусочков, обрезанных
+    лимитом Mango в 1000 строк, и отсутствующих кусочков).
+    """
+    if only_days:
+        return [(d, d) for d in only_days]
+    return chunk_ranges(start, end, chunk_days)
+
+
 def chunk_filename(d1: date, d2: date) -> str:
     # Только ASCII: имя вводится в диалог сохранения Windows, где кириллица
     # при печати (fallback без буфера) теряется и файл не создаётся.
@@ -2307,7 +2328,8 @@ REQUIRED_POINTS = ("date_from", "date_to", "btn_form", "btn_export_csv",
 
 
 def run_export(cfg: dict, start: date, end: date, chunk_days: int,
-               raw_dir: Path, out_dir: Path, form_wait=None, force=False):
+               raw_dir: Path, out_dir: Path, form_wait=None, force=False,
+               only_days=None):
     # Предпроверка до pyautogui и до отсчёта: без калибровки кликать некуда.
     if not cfg.get("use_enter_for_start_export"):
         needed = REQUIRED_POINTS
@@ -2322,12 +2344,16 @@ def run_export(cfg: dict, start: date, end: date, chunk_days: int,
               "(или двойной клик по calibrate.bat)")
         return 2
     pg = gui()
-    chunks = chunk_ranges(start, end, chunk_days)
+    chunks = chunks_for_period(start, end, chunk_days, only_days)
     raw_dir.mkdir(parents=True, exist_ok=True)
     form_wait = cfg["form_wait_sec"] if form_wait is None else form_wait
 
-    print(f"Период {start:%d.%m.%Y} — {end:%d.%m.%Y}: "
-          f"{len(chunks)} кусочк(ов) по {chunk_days} дн.")
+    if only_days:
+        print(f"Отдельные дни: {len(chunks)} дн. "
+              f"({chunks[0][0]:%d.%m.%Y} … {chunks[-1][0]:%d.%m.%Y})")
+    else:
+        print(f"Период {start:%d.%m.%Y} — {end:%d.%m.%Y}: "
+              f"{len(chunks)} кусочк(ов) по {chunk_days} дн.")
     print(f"Сырьё: {raw_dir}\nМесячные файлы: {out_dir}")
     print("\nЧерез 5 секунд начну. Не трогайте мышь и клавиатуру!\n"
           "Стоп: мышь в угол экрана или Ctrl+C.")
@@ -2507,6 +2533,10 @@ def main(argv=None):
                         help="дата окончания включительно, ГГГГ-ММ-ДД")
     parser.add_argument("--chunk-days", type=int, default=None,
                         help="дней в одном кусочке (по умолчанию из config, 2)")
+    parser.add_argument("--only-days", default=None,
+                        help="качать только эти дни по одному, через запятую: "
+                             "2026-09-02,2026-09-28 (докачка дней, обрезанных "
+                             "лимитом Mango 1000 строк)")
     parser.add_argument("--folder", default=None, help="папка сырых CSV")
     parser.add_argument("--out", default=None, help="папка месячных файлов")
     parser.add_argument("--form-wait", type=int, default=None,
@@ -2540,11 +2570,25 @@ def main(argv=None):
         run_merge(raw_dir, out_dir, cfg)
         return 0
 
+    only_days = None
+    if args.only_days:
+        try:
+            only_days = parse_only_days(args.only_days)
+        except ValueError:
+            parser.error(f"Неверный формат --only-days: {args.only_days!r} "
+                         "(нужно ГГГГ-ММ-ДД через запятую)")
+        if not only_days:
+            parser.error("--only-days пуст")
+        if args.start is None:
+            args.start = only_days[0]
+        if args.end is None:
+            args.end = only_days[-1]
     if args.start is None or args.end is None:
         parser.error("Нужны --start и --end, например: "
-                     "--start 2026-07-01 --end 2026-09-30")
+                     "--start 2026-07-01 --end 2026-09-30 "
+                     "(или --only-days 2026-09-02,2026-09-28)")
     chunk_days = args.chunk_days or cfg["chunk_days"]
-    chunks = chunk_ranges(args.start, args.end, chunk_days)
+    chunks = chunks_for_period(args.start, args.end, chunk_days, only_days)
 
     if args.dry_run:
         print(f"Период {args.start} — {args.end}, кусочков: {len(chunks)} "
@@ -2558,7 +2602,8 @@ def main(argv=None):
     try:
         return run_export(cfg, args.start, args.end, chunk_days,
                           raw_dir, out_dir,
-                          form_wait=args.form_wait, force=args.force)
+                          form_wait=args.form_wait, force=args.force,
+                          only_days=only_days)
     except KeyboardInterrupt:
         print("\nОстановлено пользователем. Повторный запуск продолжит "
               "с места: готовые кусочки будут пропущены.")
